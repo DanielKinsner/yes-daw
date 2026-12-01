@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -13,8 +14,9 @@ TEST_CASE ("Open and Play keep a pitched audio pulse on the beat across 120 to 9
 {
     using namespace yesdaw;
     using namespace engine;
+    constexpr int recallFrame = 32'137; // Between beats, inside the 120 BPM section.
     bool crossRate = false;
-    SECTION ("48 kHz listening song") {}
+    SECTION ("48 kHz listening song stops and replays from a saved locate point") {}
     SECTION ("24 kHz source retains its exact 48 kHz view after another graph build") { crossRate = true; }
     const auto directory = std::filesystem::temp_directory_path() / (std::string (crossRate ? "yesdaw-cross-listen-" : "yesdaw-first-listen-") +
         std::to_string (std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -43,6 +45,8 @@ TEST_CASE ("Open and Play keep a pitched audio pulse on the beat across 120 to 9
         song.sampleRate = { 48000.0 };
         song.tempoMap = { { 0, 120.0 }, { 4 * kTicksPerQuarter, 90.0 } };
         song.meterMap = { { 0, 4, 4 } };
+        if (! crossRate)
+            song.locatePoints[0] = recallFrame;
         Track track;
         track.id = EntityId::fromBigEndianParts (1, 3);
         track.strip.name = "Pitched pulse";
@@ -117,6 +121,20 @@ TEST_CASE ("Open and Play keep a pitched audio pulse on the beat across 120 to 9
     REQUIRE (worstMilliseconds <= 5.0);
     REQUIRE (worstCents <= 5.0);
     REQUIRE (model.dispatch (ui::UiActionId::TransportStop).dispatched);
+    if (! crossRate)
+    {
+        REQUIRE (model.dispatch (ui::UiActionId::TransportRecallLocatePoint1).dispatched);
+        const auto stopped = model.renderPlaybackFrames (256, 128);
+        REQUIRE (stopped.size() == 512u);
+        CHECK (std::all_of (stopped.begin(), stopped.end(), [] (float sample) { return sample == 0.0f; }));
+        REQUIRE (model.context().playheadFrame == recallFrame);
+
+        REQUIRE (model.dispatch (ui::UiActionId::TransportTogglePlayStop).dispatched);
+        const auto replay = model.renderPlaybackFrames (224000 - recallFrame, 128);
+        // Both channels must replay the exact suffix whose beats and pitch were measured above.
+        REQUIRE (std::equal (replay.begin(), replay.end(), audio.begin() + recallFrame * 2, audio.end()));
+        REQUIRE (model.dispatch (ui::UiActionId::TransportStop).dispatched);
+    }
     ui::UiPreparedProjectBundle missing;
     REQUIRE (ui::UiPreparedProjectBundle::open (bundle, missing).ok());
     const auto refused = model.loadPreparedProjectBundle (std::move (missing), {});
