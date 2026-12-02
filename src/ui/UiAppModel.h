@@ -9454,6 +9454,7 @@ public:
             pending.tempoMap = project_.tempoMap;
             pending.meterMap = project_.meterMap;
         }
+        stretchLane_.submit (pending.request);
         pendingStretch_ = std::move (pending);
         context_.stretchPreparationPending = true;
         reportStatus ("Preparing stretch - Clip > Cancel Stretch Preparation", false);
@@ -9463,7 +9464,7 @@ public:
     [[nodiscard]] bool stretchPreparationPending() const noexcept { return pendingStretch_.has_value(); }
     [[nodiscard]] bool stretchPreparationRetiring() const noexcept
     {
-        return stretchJob_ != nullptr && (! pendingStretch_ || stretchJob_->key() != pendingStretch_->request.key);
+        return stretchLane_.retiring();
     }
 
     [[nodiscard]] UiActionDispatchResult cancelStretchPreparation()
@@ -9486,53 +9487,41 @@ public:
             invalidateStretchPreparation();
             reportStatus ("Stretch refused: target or source changed", true);
         }
-        if (stretchJob_ != nullptr)
+        auto completed = stretchLane_.service();
+        if (completed && pendingStretch_ && completed->key() == pendingStretch_->request.key)
         {
-            if (! stretchJob_->terminal())
-                return false;
-            const bool current = pendingStretch_ && stretchJob_->key() == pendingStretch_->request.key;
-            const auto prepared = current && stretchJob_->eligibleForAdoption() ? stretchJob_->result() : nullptr;
-            stretchJob_.reset(); // terminal acquire precedes join/reclaim; never joins running work
-            if (current)
+            const auto prepared = completed->eligibleForAdoption() ? completed->result() : nullptr;
+            pendingStretch_.reset();
+            context_.stretchPreparationPending = false;
+            if (prepared == nullptr)
             {
-                pendingStretch_.reset();
-                context_.stretchPreparationPending = false;
-                if (prepared == nullptr)
-                {
-                    reportStatus ("Stretch refused: audio preparation failed", true);
-                    return false;
-                }
-                installPreparedStretch (*prepared);
-                engine::Project nextProject = project_;
-                engine::ProjectUndoStack nextUndo = undo_;
-                const auto applied = nextUndo.apply (nextProject, engine::ProjectEditCommand::setClipStretch (
-                    prepared->key.clipId, static_cast<float> (prepared->key.stretchFactor),
-                    engine::timelineLengthForSource (prepared->key.srcLen,
-                        engine::rateRatio (prepared->key.sourceRateHz, prepared->key.viewRateHz),
-                        prepared->key.stretchFactor)));
-                // Preflight every required view/stretch before entering a compiler with a synchronous
-                // offline fallback. Interactive completion must have all of its prepared inputs already.
-                if (! applied.applied() || ! stretchPlaybackInputsReady (nextProject))
-                {
-                    reportStatus ("Stretch refused: required prepared audio unavailable", true);
-                    return false;
-                }
-                if (! adoptEditedProject (std::move (nextProject), std::move (nextUndo)))
-                {
-                    reportStatus ("Stretch refused: timeline edit did not persist", true);
-                    return false;
-                }
-                ++context_.commandDispatchCount;
-                ++context_.timelineEditCount;
-                reportStatus ("Stretch ready", false);
-                return true;
+                reportStatus ("Stretch refused: audio preparation failed", true);
+                return false;
             }
-            // A retired result cannot change selection, status or the current edit.
-        }
-        if (pendingStretch_)
-        {
-            stretchJob_ = std::make_unique<app::StretchPreparationJob> (pendingStretch_->request);
-            (void) stretchJob_->start();
+            installPreparedStretch (*prepared);
+            engine::Project nextProject = project_;
+            engine::ProjectUndoStack nextUndo = undo_;
+            const auto applied = nextUndo.apply (nextProject, engine::ProjectEditCommand::setClipStretch (
+                prepared->key.clipId, static_cast<float> (prepared->key.stretchFactor),
+                engine::timelineLengthForSource (prepared->key.srcLen,
+                    engine::rateRatio (prepared->key.sourceRateHz, prepared->key.viewRateHz),
+                    prepared->key.stretchFactor)));
+            // Preflight every required view/stretch before entering a compiler with a synchronous
+            // offline fallback. Interactive completion must have all of its prepared inputs already.
+            if (! applied.applied() || ! stretchPlaybackInputsReady (nextProject))
+            {
+                reportStatus ("Stretch refused: required prepared audio unavailable", true);
+                return false;
+            }
+            if (! adoptEditedProject (std::move (nextProject), std::move (nextUndo)))
+            {
+                reportStatus ("Stretch refused: timeline edit did not persist", true);
+                return false;
+            }
+            ++context_.commandDispatchCount;
+            ++context_.timelineEditCount;
+            reportStatus ("Stretch ready", false);
+            return true;
         }
         return false;
     }
@@ -13080,8 +13069,7 @@ private:
         ++stretchRequestVersion_;
         pendingStretch_.reset();
         context_.stretchPreparationPending = false;
-        if (stretchJob_ != nullptr)
-            stretchJob_->requestCancel();
+        stretchLane_.cancel();
     }
 
     [[nodiscard]] bool stretchDependenciesMatch (const PendingStretch& pending) const noexcept
@@ -15456,7 +15444,7 @@ private:
     };
     mutable std::vector<OwnedStretch> stretchedSamplesCache_;
     std::optional<PendingStretch> pendingStretch_;
-    std::unique_ptr<app::StretchPreparationJob> stretchJob_; // also owns a cancelled worker until terminal
+    app::StretchPreparationLane stretchLane_;
     std::uint64_t nextStretchRequestId_ = 1;
     std::uint64_t stretchRequestVersion_ = 0;
     std::optional<PendingAudioImport> pendingAudioImport_;

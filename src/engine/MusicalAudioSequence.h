@@ -5,13 +5,14 @@
 #include "engine/MusicalAudioProcessBlock.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cfenv>
 #include <cmath>
 #include <limits>
 
 namespace yesdaw::engine::musical_process_detail {
 
-enum class SequenceStatus { Ok, InvalidInput, MusicalQuietPathUnsupported, MusicalBoundaryContextUnsupported,
+enum class SequenceStatus { Ok, Cancelled, InvalidInput, MusicalQuietPathUnsupported, MusicalBoundaryContextUnsupported,
                             GeometryRefused, UnsupportedArithmetic };
 
 struct SequenceResult
@@ -52,7 +53,8 @@ inline SequenceResult checkCentre (const MusicalAudioWindow& window, std::int64_
 // Flush the full W after D so the vendor never reflects future samples into the tail.
 // Only [outputLatency, outputLatency + D) is audible.
 inline SequenceResult runSequence (Stretcher& stretch, const MusicalAudioChannelPlan& channels,
-                                   const MusicalAudioCutPlan& cuts, std::span<float> working)
+                                   const MusicalAudioCutPlan& cuts, std::span<float> working,
+                                   const std::atomic<bool>* cancel = nullptr)
 {
     using Status = SequenceStatus;
     const auto& window = cuts.window();
@@ -82,6 +84,7 @@ inline SequenceResult runSequence (Stretcher& stretch, const MusicalAudioChannel
     std::int64_t regularInput = 0, lastAnalysis = -1;
     for (const auto& call : cuts.calls())
     {
+        if (cancel && cancel->load (std::memory_order_acquire)) return { Status::Cancelled };
         // The normal path retains only the last W inputs per call. With I <= W the entire
         // stream is contiguous in its W+H+1 history ring, including the previous analysis window.
         if (call.inputFrames > block) return { Status::MusicalBoundaryContextUnsupported };

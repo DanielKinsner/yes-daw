@@ -1074,6 +1074,7 @@ add_test(NAME YesDawExportJobCheck COMMAND $<TARGET_FILE:YesDawExportJobCheck>)
 
 # Owned background stretch preparation (ADR-0080); pure, including the worker handoff.
 add_executable(YesDawStretchPreparationCheck tests/stretch_preparation_job_tests.cpp)
+target_compile_definitions(YesDawStretchPreparationCheck PRIVATE YESDAW_LISTENING_BUILD=1)
 target_include_directories(YesDawStretchPreparationCheck PRIVATE ${YESDAW_SRC_DIR})
 target_include_directories(YesDawStretchPreparationCheck SYSTEM PRIVATE ${signalsmith_stretch_SOURCE_DIR})
 target_link_libraries(YesDawStretchPreparationCheck PRIVATE Catch2::Catch2WithMain Threads::Threads)
