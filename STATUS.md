@@ -8,6 +8,13 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-02 - Prepare audio for a proposed tempo edit (unit 6, listening build)
+
+- The stretch worker can prepare multiple Musical clips from their original audio and a proposed tempo map. It keeps one running job and the newest waiting request. Cancellation or failure discards the batch. Full Open uses the same preparation.
+- Windows Release built the listening app. The stretch worker passed 259 assertions, the saved-song Open/Play smoke passed 222, and the complete headless suite passed 491/491. Engine critic reviewed cancellation, source ownership and the batch budget.
+- The separate playback regression exercises Stop, locate recall and replay across the saved tempo change. [PR #13](https://github.com/DanielKinsner/yes-daw/pull/13)
+- Unit 8 will recheck the current song and undo history, then apply the edit and prepared audio together. Imported-clip editing and export remain pending. The renderer is listening-build only and the library-wide resource claim remains unverified.
+
 ## 2026-11-23 - First listen delivered: one saved audio clip follows 120 to 90 BPM
 
 - Windows test build and song: `outputs/musical-audio-first-listen-2026-11-23/YesDaw-First-Listen.zip`. Extract, run YesDaw.exe, press Ctrl+O, choose the **Pulse - 120 to 90.yesdaw** folder, and press Play. The 997 Hz pulses slow from two per second to one every two-thirds of a second after the first four beats.

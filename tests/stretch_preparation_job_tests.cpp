@@ -298,3 +298,129 @@ TEST_CASE ("Stretch preparation keys distinguish stale requests and a replaced s
     SECTION ("stretch factor") { changed.stretchFactor = 0.75; }
     CHECK_FALSE (changed == original);
 }
+
+TEST_CASE ("The stretch lane prepares only the latest Musical tempo batch from its owned inputs",
+           "[stretch-job][musical-tempo-batch]")
+{
+    using namespace engine;
+    const auto id = [] (std::uint64_t n) { return EntityId::fromBigEndianParts (1, n); };
+    Asset asset;
+    asset.id = id (4);
+    asset.frames = 96000;
+    asset.channels = 1;
+    asset.sampleRate = { 24000 };
+    auto source = std::make_shared<AssetSamples>();
+    source->channels = 1;
+    source->frames = asset.frames;
+    source->interleaved.resize (static_cast<std::size_t> (asset.frames));
+    for (std::size_t i = 0; i < source->interleaved.size(); ++i)
+        source->interleaved[i] = static_cast<float> (0.15 * std::sin (0.26 * static_cast<double> (i)));
+
+    Clip clip;
+    clip.id = id (3);
+    clip.assetId = asset.id;
+    clip.trackId = id (2);
+    clip.srcLen = asset.frames;
+    clip.timelineLength = 8 * kTicksPerQuarter;
+    clip.timeBase = TimeBase::TempoLocked;
+    app::MusicalStretchRequest request;
+    request.revision = { id (1), 3, 41, 7 };
+    request.projectRate = { 48000 };
+    request.tempoMap = { { 0, 120 }, { 4 * kTicksPerQuarter, 90 } };
+    request.availableBytes = app::listeningBatchBytes;
+    request.inputs.push_back ({ clip, asset, source, {} });
+    clip.id = id (5);
+    request.inputs.push_back ({ clip, asset, source, {} });
+
+    auto expectedStatus = ListeningPrepareStatus::Ok;
+    SECTION ("the worker shares one new live view across both clips") {}
+    SECTION ("a ready live view is retained exactly")
+    {
+        request.inputs.front().readyView = buildRateMatchedSamples (source->interleaved, 1, 24000, 48000,
+                                                                   ResampleQuality::LivePlayback);
+    }
+    SECTION ("an invalid second clip refuses the whole batch")
+    {
+        ++request.inputs.back().clip.srcLen;
+        expectedStatus = ListeningPrepareStatus::InvalidInput;
+    }
+    SECTION ("a view larger than the remaining budget refuses before resampling")
+    {
+        request.availableBytes = 128000;
+        expectedStatus = ListeningPrepareStatus::ResourceLimit;
+    }
+
+    SECTION ("deleting the target retires a Musical worker and discards its handoff")
+    {
+        app::StretchPreparationLane lane;
+        std::weak_ptr<const AssetSamples> retained = source;
+        source.reset();
+        lane.submit (std::move (request));
+        REQUIRE_FALSE (lane.service());
+        lane.cancel();
+        REQUIRE (lane.retiring());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+        while (lane.retiring() && std::chrono::steady_clock::now() < deadline)
+        {
+            REQUIRE_FALSE (lane.service());
+            if (lane.retiring()) std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        }
+        REQUIRE_FALSE (lane.retiring());
+        REQUIRE (retained.expired());
+        return;
+    }
+
+    app::StretchPreparationLane lane;
+    // Exercise the same active slot used by a Fixed clip gesture, including replacement after
+    // the worker has already finished but before its completion has been serviced.
+    lane.submit (requestFor());
+    REQUIRE_FALSE (lane.service());
+    auto replaced = request;
+    replaced.inputs.front().original = std::make_shared<const AssetSamples> (*source);
+    std::weak_ptr<const AssetSamples> supersededSource = replaced.inputs.front().original;
+    lane.submit (std::move (replaced));
+    REQUIRE (lane.retiring());
+    ++request.revision.requestVersion;
+    const auto expected = request.revision;
+    auto supplied = request.inputs.front().readyView;
+    std::weak_ptr<const AssetSamples> captured = source;
+    source.reset();
+    lane.submit (std::move (request));
+    REQUIRE (supersededSource.expired());
+    std::unique_ptr<app::StretchPreparationJob> finished;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+    while (!finished && std::chrono::steady_clock::now() < deadline)
+    {
+        finished = lane.service();
+        if (!finished) std::this_thread::sleep_for (std::chrono::milliseconds (1));
+    }
+    REQUIRE (finished);
+    REQUIRE_FALSE (finished->result());
+    CHECK (finished->musicalStatus() == expectedStatus);
+    if (expectedStatus != ListeningPrepareStatus::Ok)
+    {
+        CHECK (finished->failure() == app::StretchPreparationFailure::MusicalStretch);
+        CHECK_FALSE (finished->musicalResult());
+        CHECK_FALSE (finished->eligibleForAdoption());
+        CHECK_FALSE (lane.service());
+        return;
+    }
+    REQUIRE (finished->eligibleForAdoption());
+    const auto batch = finished->musicalResult();
+    REQUIRE (batch);
+    REQUIRE (batch->revision == expected);
+    REQUIRE (batch->clips.size() == 2);
+    CHECK (batch->clips[0].clip().id == id (3));
+    CHECK (batch->clips[1].clip().id == id (5));
+    CHECK (batch->clips[0].samples()->frames == 224000);
+    CHECK (batch->clips[0].samples()->interleaved == batch->clips[1].samples()->interleaved);
+    const auto& first = batch->clips[0].request();
+    CHECK (first->originalOwner() == captured.lock());
+    CHECK (first->mappedOwner() == batch->clips[1].request()->mappedOwner());
+    CHECK (first->mappedOwner()->frames == 192000);
+    if (supplied) CHECK (first->mappedOwner() == supplied);
+    finished->requestCancel();
+    CHECK_FALSE (finished->eligibleForAdoption());
+    finished.reset();
+    CHECK_FALSE (captured.expired());
+}

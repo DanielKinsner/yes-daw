@@ -8,6 +8,9 @@
 
 #pragma once
 
+#if defined (YESDAW_LISTENING_BUILD)
+#include "app/MusicalStretchPreparation.h"
+#endif
 #include "engine/RateMatchedView.h"
 #include "engine/TimeStretch.h"
 
@@ -41,6 +44,7 @@ enum class StretchPreparationFailure : std::uint8_t
     None,
     InvalidRequest,
     TimeStretch,
+    MusicalStretch,
     Unexpected
 };
 
@@ -86,6 +90,21 @@ class StretchPreparationJob final
 {
 public:
     explicit StretchPreparationJob (StretchPreparationRequest request) noexcept : request_ (std::move (request)) {}
+
+#if defined (YESDAW_LISTENING_BUILD)
+    explicit StretchPreparationJob (MusicalStretchRequest request)
+        : musicalRequest_ (std::make_unique<const MusicalStretchRequest> (std::move (request))) {}
+
+    [[nodiscard]] std::shared_ptr<const MusicalStretchResult> musicalResult() const noexcept
+    {
+        return state() == StretchPreparationState::Succeeded ? musicalResult_ : nullptr;
+    }
+
+    [[nodiscard]] engine::ListeningPrepareStatus musicalStatus() const noexcept
+    {
+        return terminal() ? musicalStatus_ : engine::ListeningPrepareStatus::Ok;
+    }
+#endif
 
     StretchPreparationJob (const StretchPreparationJob&) = delete;
     StretchPreparationJob& operator= (const StretchPreparationJob&) = delete;
@@ -196,6 +215,18 @@ private:
     {
         if (stopIfCancelled())
             return;
+#if defined (YESDAW_LISTENING_BUILD)
+        if (musicalRequest_)
+        {
+            auto batch = std::make_shared<MusicalStretchResult>();
+            musicalStatus_ = prepareMusicalStretchBatch (*musicalRequest_, *batch, &cancelRequested_);
+            if (stopIfCancelled()) return;
+            if (musicalStatus_ != engine::ListeningPrepareStatus::Ok)
+                return setOutcome (StretchPreparationState::Failed, StretchPreparationFailure::MusicalStretch);
+            musicalResult_ = std::move (batch);
+            return setOutcome (StretchPreparationState::Succeeded);
+        }
+#endif
         const StretchPreparationKey& key = request_.key;
         if ((key.channels != 1 && key.channels != 2) || key.source == nullptr
             || ! bufferMatches (key.source, key.channels, key.source->frames)
@@ -252,7 +283,12 @@ private:
         setOutcome (StretchPreparationState::Succeeded);
     }
 
-    const StretchPreparationRequest request_;
+#if defined (YESDAW_LISTENING_BUILD)
+    std::unique_ptr<const MusicalStretchRequest> musicalRequest_;
+    std::shared_ptr<const MusicalStretchResult> musicalResult_;
+    engine::ListeningPrepareStatus musicalStatus_ = engine::ListeningPrepareStatus::Ok;
+#endif
+    const StretchPreparationRequest request_ {};
     bool started_ = false; // Control-thread start/join/destruction only
     std::thread worker_;
     std::atomic<bool> cancelRequested_ { false };
@@ -262,6 +298,50 @@ private:
     StretchPreparationState pendingState_ = StretchPreparationState::Preparing;
     StretchPreparationFailure failure_ = StretchPreparationFailure::None;
     engine::TimeStretchStatus preparationStatus_ = engine::TimeStretchStatus::Ok;
+};
+
+// Control thread only. Fixed stretch and Musical batches use the same slot. A superseded worker
+// remains owned until terminal, while repeated submissions replace only the unstarted request.
+class StretchPreparationLane final
+{
+public:
+    void submit (StretchPreparationRequest request)
+    {
+        replace (std::make_unique<StretchPreparationJob> (std::move (request)));
+    }
+#if defined (YESDAW_LISTENING_BUILD)
+    void submit (MusicalStretchRequest request)
+    {
+        replace (std::make_unique<StretchPreparationJob> (std::move (request)));
+    }
+#endif
+
+    void cancel() noexcept
+    {
+        latest_.reset();
+        if (active_) active_->requestCancel();
+    }
+
+    [[nodiscard]] bool retiring() const noexcept { return active_ && active_->cancelRequested(); }
+
+    [[nodiscard]] std::unique_ptr<StretchPreparationJob> service()
+    {
+        if (active_ && !active_->terminal()) return {};
+        if (active_ && !active_->cancelRequested()) return std::move (active_);
+        active_.reset();
+        active_ = std::move (latest_);
+        if (active_) (void) active_->start();
+        return {};
+    }
+
+private:
+    void replace (std::unique_ptr<StretchPreparationJob> unstarted) noexcept
+    {
+        cancel();
+        latest_ = std::move (unstarted);
+    }
+
+    std::unique_ptr<StretchPreparationJob> active_, latest_;
 };
 
 }
