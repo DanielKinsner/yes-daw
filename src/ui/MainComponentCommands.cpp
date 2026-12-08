@@ -1285,7 +1285,15 @@ void MainComponent::refreshActionTooltips()
 // (its own binding or a Global one); another editor's binding paints nothing.
 juce::String MainComponent::menuShortcutFor (yesdaw::ui::UiActionId action) const
 {
-    const std::string& chord = appModel.registry().keymap().chordFor (action);
+    const auto& keymap = appModel.registry().keymap();
+    const std::string& chord = keymap.chordFor (action);
+    if (chord.empty() && action == UiActionId::PianoRollNoteDuplicate
+        && appModel.context().activePanel == UiPanel::PianoRoll && appModel.context().midiNoteSelected)
+    {
+        const auto& duplicate = keymap.chordFor (UiActionId::TimelineClipDuplicate);
+        if (keymap.actionForChord (duplicate, UiFocusContext::PianoRoll) == UiActionId::TimelineClipDuplicate)
+            return juce::String (duplicate);
+    }
     if (chord.empty())
         return {};
     const yesdaw::ui::UiFocusContext context = yesdaw::ui::defaultFocusContext (action);
@@ -1299,8 +1307,11 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelMenuIndex, const juc
 {
     ++menuInteractionRevision;
     juce::PopupMenu menu;
-    for (const yesdaw::ui::UiActionId action : menuActionsForIndex (topLevelMenuIndex))
+    for (auto action : menuActionsForIndex (topLevelMenuIndex))
     {
+        if (action == UiActionId::TimelineClipDuplicate && appModel.context().activePanel == UiPanel::PianoRoll
+            && appModel.context().midiNoteSelected)
+            action = UiActionId::PianoRollNoteDuplicate;
         const auto& descriptor =
             yesdaw::ui::uiActionDescriptors()[static_cast<std::size_t> (action)];
         juce::PopupMenu::Item item (descriptor.label);

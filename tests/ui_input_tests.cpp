@@ -22431,6 +22431,42 @@ TEST_CASE ("menus show keys: every chorded verb sits in a menu and paints its ch
     collect (yesdaw::ui::UiFocusContext::PianoRoll, roll);
     REQUIRE (roll == arrange);
 
+    // Edit and MIDI name the same operation while notes are selected. A customised
+    // global Duplicate shortcut still reaches the piano roll and follows it into both menus.
+    yesdaw::ui::mainComponentDispatchAction (*shell, UiActionId::TimelineMidiClipAdd);
+    REQUIRE (shell->keyPressed (juce::KeyPress ('2')));
+    auto& canvas = requirePianoRollComponent (*shell);
+    mouseDownAt (canvas, pianoRollGridBounds (canvas).getCentre());
+    REQUIRE (snapshotMainComponent (*shell).context.midiNoteSelected);
+    const auto checkDuplicateItem = [&] (int menuIndex, UiActionId expected, const juce::String& shortcut) {
+        auto menu = model->getMenuForIndex (menuIndex, names[menuIndex]);
+        juce::PopupMenu::MenuItemIterator items (menu);
+        while (items.next())
+        {
+            const auto& item = items.getItem();
+            if (item.itemID != static_cast<int> (expected) + 1)
+                continue;
+            REQUIRE (item.text == juce::String (descriptors[static_cast<std::size_t> (expected)].label));
+            REQUIRE (item.shortcutKeyDescription == shortcut);
+            return;
+        }
+        FAIL ("Duplicate action missing from " << names[menuIndex]);
+    };
+    checkDuplicateItem (1, UiActionId::PianoRollNoteDuplicate, "Ctrl+D");
+    checkDuplicateItem (4, UiActionId::PianoRollNoteDuplicate, "Ctrl+D");
+    REQUIRE (shell->keyPressed (juce::KeyPress ('k', juce::ModifierKeys::altModifier, 0)));
+    yesdaw::ui::mainComponentKeymapEditorSearch (*shell, "timeline.clip.duplicate");
+    REQUIRE (yesdaw::ui::mainComponentKeymapEditor (*shell).rows.size() == 1);
+    yesdaw::ui::mainComponentKeymapEditorSelectRow (*shell, 0);
+    yesdaw::ui::mainComponentKeymapEditorBind (*shell, "Ctrl+Shift+K");
+    REQUIRE (shell->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+    checkDuplicateItem (1, UiActionId::PianoRollNoteDuplicate, "Ctrl+Shift+K");
+    checkDuplicateItem (4, UiActionId::PianoRollNoteDuplicate, "Ctrl+Shift+K");
+    REQUIRE (shell->keyPressed (juce::KeyPress ('k', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0)));
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips.front().notes.size() == 2);
+    yesdaw::ui::mainComponentDispatchAction (*shell, UiActionId::ViewTimeline);
+    checkDuplicateItem (1, UiActionId::TimelineClipDuplicate, "Ctrl+Shift+K");
+
     std::error_code ec;
     std::filesystem::remove_all (bundlePath, ec);
 }

@@ -8,6 +8,12 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Show the active Duplicate shortcut in the piano roll
+
+- With notes selected, Edit and MIDI both show Duplicate Notes and its current shortcut. Switching back to Arrange shows Duplicate Clip. A custom Duplicate binding was tested in both menus and used to write the copy.
+- The Windows menu and repeat checks passed 1,147 assertions. The private-desktop song run used real app windows, an open 48 kHz device and a scratch session. Acoustic speaker output was not measured.
+- These editing and startup changes were exercised on the combined PR #13/#14 branch and are prepared independently from current main on `feat/windows-song-workflow`.
+
 ## 2026-12-08 - Show the music when opening a MIDI clip
 
 - The piano roll brings the phrase into view if every note in a newly opened clip is offscreen. It keeps existing scroll positions while editing the same clip.
