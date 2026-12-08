@@ -1179,9 +1179,10 @@ juce::Point<int> pianoRollNoteCenterPoint (juce::Component& pianoRoll,
     const int width = juce::jmax (yesdaw::ui::UiTheme::Layout::pianoRollNoteMinWidth,
                                   tickX (note.startTick + note.lengthTicks) - startX);
     const int x = startX + width / 2;
-    // G3.2 FIX 3: the key window in force (an unscrolled view: the default low key up).
+    // A newly opened clip may start above or below the default key window.
     const int visibleKeys = yesdaw::ui::UiTheme::Layout::pianoRollVisibleKeys (grid.getHeight());
-    const int highKey = yesdaw::ui::UiThemeLayout::pianoRollDefaultLowKey + visibleKeys - 1;
+    const auto& input = dynamic_cast<yesdaw::ui::PianoRollInputComponent&> (pianoRoll);
+    const int highKey = yesdaw::ui::pianoRollViewHighKey (input.stateProvider());
     const double rowHeight = static_cast<double> (std::max (1, grid.getHeight()))
                            / static_cast<double> (visibleKeys);
     const int y = grid.getY()
@@ -14588,9 +14589,10 @@ TEST_CASE ("piano roll drags: pitch, group move, left-edge trim, real snap",
     // PENCIL floors to the real chooser grid (Beat here), and the pencilled note is far too
     // narrow for the edge zones — the pointer must still MOVE it, never resize it.
     REQUIRE (shell->keyPressed (juce::KeyPress ('2')));
-    const int pencilRow = (yesdaw::ui::UiThemeLayout::pianoRollDefaultLowKey + yesdaw::ui::UiTheme::Layout::pianoRollVisibleKeys (grid.getHeight()) - 1) - 55;   // G3.2 FIX 3
+    constexpr int pencilKey = 62;
+    const auto pencilRow = yesdaw::ui::mainComponentPianoRollAudition (*shell, pencilKey);
     mouseDownAt (pianoRoll, { grid.getX() + juce::roundToInt (grid.getWidth() * 5.0 / 8.0),
-                              grid.getY() + juce::roundToInt ((pencilRow + 0.5) * rowHeight) });
+                              pencilRow.keyY });
     REQUIRE (shell->keyPressed (juce::KeyPress ('1')));
     const std::vector<yesdaw::engine::Note> afterPencil =
         readProjectSnapshot (bundlePath).midiClips.front().notes;
@@ -14602,7 +14604,7 @@ TEST_CASE ("piano roll drags: pitch, group move, left-edge trim, real snap",
     const yesdaw::engine::Note pencilled = *pencilledIt;
     REQUIRE (pencilled.startTick % gridTicks == 0);
     REQUIRE (pencilled.lengthTicks == 6000);   // G3.2 checkpoint FIX 2: a sixteenth of the beat in force (4/4)
-    REQUIRE (pencilled.key == 55);
+    REQUIRE (pencilled.key == pencilKey);
 
     const juce::Point<int> pencilCentre = pianoRollNoteCenterPoint (pianoRoll, midi, pencilled);
     // One grid step at least (the roll is wider since G0.7 cp2; 40 px was under a beat).

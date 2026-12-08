@@ -219,7 +219,7 @@ the numpad's digits and operators spell the same chords as the main keys.
 - Move Track Up (`track.move_up`)
 - Move Track Down (`track.move_down`)
 - Note Velocity (`piano_roll.note.set_velocity`)
-- Duplicate Note (`piano_roll.note.duplicate`)
+- Duplicate Notes (`piano_roll.note.duplicate`)
 - Track Output (`mixer.track.output`)
 - Track Instrument (`track.instrument`)
 - Instrument Parameter (`track.instrument.param`)

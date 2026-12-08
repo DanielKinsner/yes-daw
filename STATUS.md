@@ -8,6 +8,11 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Verify the visible piano-roll rows and shortcut reference
+
+- The input tests click notes in the displayed register, including after the dock is resized. All 701 assertions for note editing, dragging and quantizing passed on Windows.
+- The shortcut reference was regenerated from the active command descriptors. The main-based native Windows build opened a scratch song, replayed from the ruler, reopened both clips and all six edited notes, and wrote a 48 kHz stereo WAV.
+
 ## 2026-12-08 - Show the active Duplicate shortcut in the piano roll
 
 - With notes selected, Edit and MIDI both show Duplicate Notes and its current shortcut. Switching back to Arrange shows Duplicate Clip. A custom Duplicate binding was tested in both menus and used to write the copy.
