@@ -4811,49 +4811,12 @@ public:
         return { id, state, true };
     }
 
-    // Duplicate one Note as a fresh-id copy at a caller-chosen start tick (B35): Ctrl+drag lands
-    // it at the drag target and Ctrl+D one grid step later. The copy becomes the selection; a
-    // copy that does not fit the clip window is an honest refusal.
+    // Ctrl+drag copies the pressed note to the drag target.
     [[nodiscard]] UiActionDispatchResult duplicatePianoRollNote (engine::EntityId midiClipId,
                                                                  engine::EntityId noteId,
                                                                  engine::Tick newStartTick)
     {
-        const UiActionId id = UiActionId::PianoRollNoteDuplicate;
-        const UiActionState state = registry_.stateFor (id, context_);
-        if (! state.enabled)
-            return { id, state, false };
-
-        const engine::MidiClip* const midiClip = findMidiClip (midiClipId);
-        const engine::Note* const source = midiClip != nullptr ? findNote (*midiClip, noteId) : nullptr;
-        if (source == nullptr)
-            return { id, { false, "note to duplicate missing" }, false };
-
-        if (newStartTick < 0)
-            return { id, { false, "duplicate before clip start" }, false };
-
-        engine::Project nextProject = project_;
-        const engine::EntityId copyId = allocateSessionEntityId (0xC7u, nextProject);
-        engine::ProjectEditCommand command = engine::ProjectEditCommand::addNote (
-            midiClipId, copyId, newStartTick, source->lengthTicks, source->key,
-            source->normalizedVelocity);
-        command.notePitch = source->pitchNote;
-        command.notePort = source->portIndex;
-        command.noteChannel = source->channel;
-
-        engine::ProjectUndoStack nextUndo = undo_;
-        if (! nextUndo.apply (nextProject, command).applied())
-            return { id, { false, "duplicate does not fit the clip" }, false };
-
-        if (! adoptEditedProject (std::move (nextProject), std::move (nextUndo)))
-            return { id, { false, "note edit did not persist" }, false };
-
-        selectedMidiClipId_ = midiClipId;
-        selectedMidiNoteId_ = copyId;
-        selectedMidiNoteIds_.assign (1, copyId);
-        syncProjectEditContext();
-        ++context_.commandDispatchCount;
-        ++context_.midiEditCount;
-        return { id, state, true };
+        return duplicatePianoRollNotes (midiClipId, { &noteId, 1 }, newStartTick);
     }
 
     // G3.2: Left / Right in the roll select the adjacent note (Logic): by start tick, then key.
@@ -4910,17 +4873,11 @@ public:
         return { id, registry_.stateFor (id, context_), true };
     }
 
-    [[nodiscard]] UiActionDispatchResult duplicateSelectedPianoRollNote (engine::Tick gridStepTicks)
+    [[nodiscard]] UiActionDispatchResult duplicateSelectedPianoRollNotes()
     {
-        const engine::MidiClip* const midiClip = findMidiClip (selectedMidiClipId_);
-        const engine::Note* const source =
-            midiClip != nullptr ? findNote (*midiClip, selectedMidiNoteId_) : nullptr;
-        if (source == nullptr)
-            return { UiActionId::PianoRollNoteDuplicate, { false, "no selected note" }, false };
-
-        return duplicatePianoRollNote (selectedMidiClipId_,
-                                       selectedMidiNoteId_,
-                                       source->startTick + (gridStepTicks > 0 ? gridStepTicks : source->lengthTicks));   // G3.2 checkpoint: 0 = right after the note (Logic's Repeat)
+        const auto selected = selectedMidiNoteIds_.empty()
+            ? std::span<const engine::EntityId> { &selectedMidiNoteId_, 1 } : selectedMidiNoteIds();
+        return duplicatePianoRollNotes (selectedMidiClipId_, selected, std::nullopt);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -11299,6 +11256,71 @@ public:
     }
 
 private:
+    // Repeat the selection directly after its last note, keeping chord voicings and rests.
+    // An explicit destination is used by single-note copy-drag.
+    [[nodiscard]] UiActionDispatchResult duplicatePianoRollNotes (engine::EntityId clipId,
+                                                                  std::span<const engine::EntityId> noteIds,
+                                                                  std::optional<engine::Tick> destination)
+    {
+        const auto id = UiActionId::PianoRollNoteDuplicate;
+        const auto state = registry_.stateFor (id, context_);
+        if (! state.enabled)
+            return { id, state, false };
+        const auto* clip = findMidiClip (clipId);
+        if (clip == nullptr || noteIds.empty())
+            return { id, { false, "no selected notes" }, false };
+
+        std::vector<const engine::Note*> sources;
+        sources.reserve (noteIds.size());
+        engine::Tick first = clip->timelineLength;
+        engine::Tick end = 0;
+        for (const auto noteId : noteIds)
+        {
+            const auto* note = findNote (*clip, noteId);
+            if (note == nullptr)
+                return { id, { false, "note to duplicate missing" }, false };
+            sources.push_back (note);
+            first = std::min (first, note->startTick);
+            end = std::max (end, note->startTick + note->lengthTicks);
+        }
+        const auto start = destination.value_or (end);
+        if (start < 0 || start > clip->timelineLength - (end - first))
+            return { id, { false, "The duplicate would extend past the clip" }, false };
+
+        engine::Project nextProject = project_;
+        engine::ProjectUndoStack nextUndo = undo_;
+        if (! nextUndo.beginTransactionGroup())
+            return { id, state, false };
+        std::vector<engine::EntityId> copies;
+        copies.reserve (sources.size());
+        engine::EntityId primary;
+        for (const auto* note : sources)
+        {
+            const auto copyId = allocateSessionEntityId (0xC7u, nextProject);
+            auto command = engine::ProjectEditCommand::addNote (
+                clipId, copyId, start + (note->startTick - first), note->lengthTicks, note->key,
+                note->normalizedVelocity);
+            command.notePitch = note->pitchNote;
+            command.notePort = note->portIndex;
+            command.noteChannel = note->channel;
+            if (! nextUndo.apply (nextProject, command).applied())
+                return { id, { false, "Could not duplicate the selected notes" }, false };
+            copies.push_back (copyId);
+            if (note->id == selectedMidiNoteId_)
+                primary = copyId;
+        }
+        if (! nextUndo.endTransactionGroup() || ! adoptEditedProject (std::move (nextProject), std::move (nextUndo)))
+            return { id, { false, "The note edit could not be saved" }, false };
+
+        selectedMidiClipId_ = clipId;
+        selectedMidiNoteId_ = primary.isValid() ? primary : copies.front();
+        selectedMidiNoteIds_ = std::move (copies);
+        syncProjectEditContext();
+        ++context_.commandDispatchCount;
+        ++context_.midiEditCount;
+        return { id, state, true };
+    }
+
     enum class MixerTargetKind : std::uint8_t
     {
         Track,

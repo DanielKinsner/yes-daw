@@ -1888,21 +1888,20 @@ void MainComponent::handleActionWhileAudioStopped (yesdaw::ui::UiActionId action
             return;
 
         case yesdaw::ui::UiActionId::TimelineClipDuplicate:
-            // Context-sensitive (B35): in the Piano Roll with a note selected, Ctrl+D lands a
-            // fresh copy one grid step later; elsewhere it keeps duplicating timeline clips.
-            if (appModel.context().activePanel == yesdaw::ui::UiPanel::PianoRoll
-                && appModel.context().midiNoteSelected)
+            if (appModel.context().activePanel != yesdaw::ui::UiPanel::PianoRoll
+                || ! appModel.context().midiNoteSelected)
             {
-                (void) appModel.duplicateSelectedPianoRollNote (0);   // G3.2 checkpoint: right after the note
+                (void) appModel.dispatch (action);
                 return;
             }
-            (void) appModel.dispatch (action);
-            return;
-
+            [[fallthrough]];
         case yesdaw::ui::UiActionId::PianoRollNoteDuplicate:
-            (void) appModel.duplicateSelectedPianoRollNote (0);   // G3.2 checkpoint: right after the note
+        {
+            const auto result = appModel.duplicateSelectedPianoRollNotes();
+            if (! result.dispatched && ! result.state.enabled)
+                appModel.reportStatus (result.state.disabledReason, true);
             return;
-
+        }
 
         case yesdaw::ui::UiActionId::TimelineClipSplit:
             (void) appModel.splitSelectedTimelineClipAt (

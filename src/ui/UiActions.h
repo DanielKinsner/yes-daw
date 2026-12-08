@@ -1078,7 +1078,7 @@ inline constexpr std::array<UiActionDescriptor, kUiActionCount> kUiActionDescrip
       AccessibilityRole::Button, UiActionKind::Command, true, false, false, false, false, true, true },
     { UiActionId::PianoRollNoteOctaveDown, "piano_roll.note.octave_down", "Octave Down", "Alt+Shift+Down", "Transpose selected notes down one octave",
       AccessibilityRole::Button, UiActionKind::Command, true, false, false, false, false, true, true },
-    { UiActionId::PianoRollNoteDuplicate, "piano_roll.note.duplicate", "Duplicate Note", "", "Duplicate selected note one grid step later",
+    { UiActionId::PianoRollNoteDuplicate, "piano_roll.note.duplicate", "Duplicate Notes", "", "Repeat the selected notes after the selection",
       AccessibilityRole::Button, UiActionKind::Command, true, false, false, false, false, true, true },
     { UiActionId::PianoRollNoteQuantizeSelection, "piano_roll.note.quantize_selection", "Quantize Notes", "Q", "Quantize selected notes to the snap grid",
       AccessibilityRole::Button, UiActionKind::Command, true, false, false, false, false, true, true },

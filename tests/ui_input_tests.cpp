@@ -18582,6 +18582,63 @@ TEST_CASE ("Ctrl+drag copy-drags a note and Ctrl+D duplicates it one grid step l
     std::filesystem::remove_all (bundlePath, ec);
 }
 
+TEST_CASE ("Ctrl+D repeats the selected piano-roll phrase and selects its copies",
+           "[ui][input][shell][pianoroll][note-duplicate-selection]")
+{
+    const auto bundlePath = makeTempBundlePath ("repeat-midi-phrase");
+    MainComponentFileChoices choices;
+    choices.chooseNewProjectBundle = [bundlePath] { return bundlePath; };
+    auto shell = makeShell (std::move (choices));
+    clickButton (requireButtonForAction (*shell, UiActionId::ProjectNew));
+    yesdaw::ui::mainComponentDispatchAction (*shell, UiActionId::TimelineMidiClipAdd);
+    auto& roll = requirePianoRollComponent (*shell);
+    yesdaw::ui::mainComponentSetDockHeight (*shell, yesdaw::ui::UiTheme::Layout::windowMaxHeight);
+    auto* snap = dynamic_cast<juce::ComboBox*> (findChildWithComponentId (*shell, "timeline.snap.chooser"));
+    REQUIRE (snap != nullptr);
+    snap->setSelectedId (1, juce::sendNotificationSync);   // Off
+    REQUIRE (shell->keyPressed (juce::KeyPress ('2')));
+    // Two notes together, then a third after a gap.
+    mouseDownAt (roll, { roll.getWidth() / 5, roll.getHeight() / 3 });
+    mouseDownAt (roll, { roll.getWidth() / 5, roll.getHeight() / 2 });
+    mouseDownAt (roll, { roll.getWidth() / 3, roll.getHeight() / 2 });
+    const auto notes = [&] { return readProjectSnapshot (bundlePath).midiClips.at (0).notes; };
+    const auto original = notes();
+    REQUIRE (original.size() == 3);
+    REQUIRE (original[0].startTick == original[1].startTick);
+    REQUIRE (original[0].key != original[1].key);
+    REQUIRE (original[2].startTick > original[0].startTick + original[0].lengthTicks);
+    const auto span = original[2].startTick + original[2].lengthTicks - original[0].startTick;
+
+    const auto chord = [&] (char key) {
+        return shell->keyPressed (juce::KeyPress (key, juce::ModifierKeys::ctrlModifier, 0));
+    };
+    REQUIRE (chord ('a'));
+    for (int repeat = 1; repeat <= 2; ++repeat)
+    {
+        REQUIRE (chord ('d'));
+        const auto written = notes();
+        REQUIRE (written.size() == original.size() * static_cast<std::size_t> (repeat + 1));
+        for (const auto& source : original)
+        {
+            const auto copy = std::find_if (written.begin(), written.end(), [&] (const auto& n) {
+                return n.key == source.key && n.startTick == source.startTick + repeat * span;
+            });
+            REQUIRE (copy != written.end());
+            REQUIRE (copy->id != source.id);
+            auto expected = source;
+            expected.id = copy->id;
+            expected.startTick += repeat * span;
+            REQUIRE (*copy == expected);
+        }
+    }
+    REQUIRE (chord ('z'));
+    REQUIRE (notes().size() == 6);
+    REQUIRE (chord ('z'));
+    REQUIRE (notes() == original);
+    shell.reset();
+    std::filesystem::remove_all (bundlePath);
+}
+
 TEST_CASE ("Q quantizes the selected notes to the snap grid as one undo group",
            "[ui][input][shell][pianoroll][note-quantize]")
 {

@@ -8,6 +8,12 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Repeat a chord or phrase in the piano roll
+
+- Ctrl+D and Duplicate Notes copy the whole selection after its last note. Chords, gaps and note properties carry across, the copies stay selected and one Undo removes the repeat.
+- On Windows the original Ctrl+D turned three notes into four. The fixed native app produced six, undid the repeat and reopened the saved six-note chord pattern. The scratch mix exported as a stereo WAV at 48 kHz.
+- Next, bring offscreen notes into view when opening an existing MIDI clip.
+
 ## 2026-12-08 - Play a saved song immediately after Windows launch
 
 - The startup project now uses the open device's buffer size for its first playback graph. On Dan's 48 kHz device the old build showed Play but stayed at frame zero for eight seconds.
