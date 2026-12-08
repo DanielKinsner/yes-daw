@@ -1,12 +1,10 @@
 // Explicit full-open preparation for the opt-in listening build.
 #pragma once
 
-#include "engine/MusicalAudioPrepared.h"
+#include "app/MusicalStretchPreparation.h"
 #include "engine/OfflineRenderer.h"
 
 namespace yesdaw::app {
-
-inline constexpr std::uint64_t listeningBatchBytes = std::uint64_t { 1 } << 30;
 
 inline const char* listeningFailure (engine::ListeningPrepareStatus status)
 {
@@ -14,6 +12,7 @@ inline const char* listeningFailure (engine::ListeningPrepareStatus status)
     switch (status)
     {
         case Ok: return "";
+        case Cancelled: return "Musical audio preparation cancelled";
         case InvalidInput: return "invalid Musical clip or source window";
         case GeometryRefused: return "the Musical clip boundaries cannot be resolved";
         case ChannelRefused: return "the Musical source or channel layout is unavailable";
@@ -71,33 +70,30 @@ inline const char* prepareListeningOpen (const engine::Project& canonical, const
     std::uint64_t remaining, engine::OfflineRenderOptions& options)
 {
     using namespace engine;
-    std::shared_ptr<const MusicalAudioClock> clock;
-    if (MusicalAudioClock::build ({canonical.tempoMap.data(), canonical.tempoMap.size()}, canonical.sampleRate,
-                                  { std::min (remaining, kMusicalAudioMaxReservedBytes), kMusicalAudioMaxWorkUnits },
-                                  clock) != MusicalAudioStatus::Ok) return "the song tempo map cannot be prepared";
-    auto ready = std::make_shared<ListeningClipOwners>();
+    MusicalStretchRequest request;
+    request.revision.projectId = canonical.id;
+    request.projectRate = canonical.sampleRate;
+    request.availableBytes = remaining;
+    const auto count = static_cast<std::size_t> (std::count_if (canonical.clips.begin(), canonical.clips.end(),
+        [] (const Clip& clip) { return clip.timeBase == TimeBase::TempoLocked; }));
+    if (canonical.tempoMap.size() > remaining / sizeof (TempoChange)
+        || count > (remaining - canonical.tempoMap.size() * sizeof (TempoChange)) / sizeof (MusicalStretchInput))
+        return "Musical audio exceeds the preparation budget";
+    request.tempoMap = canonical.tempoMap;
+    request.inputs.reserve (count);
     for (const auto& clip : canonical.clips)
     {
         if (clip.timeBase != TimeBase::TempoLocked) continue;
         const auto* original = listeningOwner (originals, clip.assetId);
         const auto* mapped = listeningOwner (options.assetOwners, clip.assetId);
         const auto* asset = canonical.findAsset (clip.assetId);
-        if (!original || !mapped || !asset) return "the Musical source audio is missing";
-        auto allowance = std::min (remaining, kMusicalAudioMaxReservedBytes);
-        if (original->samples != mapped->samples)
-        {
-            const auto viewBytes = mapped->samples->interleaved.size() * sizeof (float);
-            if (viewBytes >= kMusicalAudioMaxReservedBytes) return "the Musical view exceeds the clip budget";
-            allowance = std::min (allowance, kMusicalAudioMaxReservedBytes - viewBytes);
-        }
-        ListeningClipAudio candidate;
-        const auto status = prepareListeningClip (clip, *asset, original->samples, mapped->samples, clock,
-                                                 { allowance, kMusicalAudioMaxWorkUnits }, candidate);
-        if (status != ListeningPrepareStatus::Ok) return listeningFailure (status);
-        if (candidate.retainedBytes() > remaining) return "prepared Musical audio exceeds the batch budget";
-        remaining -= candidate.retainedBytes();
-        ready->push_back (std::move (candidate));
+        if (!original || !mapped || !asset || !mapped->samples) return "the Musical source audio is missing";
+        request.inputs.push_back ({ clip, *asset, original->samples, mapped->samples });
     }
+    MusicalStretchResult batch;
+    const auto musicalStatus = prepareMusicalStretchBatch (request, batch);
+    if (musicalStatus != ListeningPrepareStatus::Ok) return listeningFailure (musicalStatus);
+    remaining = batch.remainingBytes;
     // The graph consumes ready inputs only. Prepare any audible Fixed stretch before entering it.
     for (const auto& clip : projected.clips)
     {
@@ -126,7 +122,7 @@ inline const char* prepareListeningOpen (const engine::Project& canonical, const
             return "the Fixed stretch could not be prepared";
         remaining -= scheduled.owner->interleaved.size() * sizeof (float);
     }
-    options.listeningClips = std::move (ready);
+    options.listeningClips = std::make_shared<const ListeningClipOwners> (std::move (batch.clips));
     return nullptr;
 }
 

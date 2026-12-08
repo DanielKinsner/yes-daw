@@ -13,7 +13,7 @@ Older entries below are dated history, not competing "Now" instructions.
 - The Windows, Linux and macOS test jobs configure from scratch. The Windows and Linux jobs also run the offline song verifier against their existing self-check binaries, eliminating two jobs that built them again.
 - CI runs six jobs for an ordinary UI-only PR, eight for engine/build changes or a code push to main, and one for documentation. The Windows desktop capture fixture runs when its tooling or CI configuration changes. Main's Windows package job still publishes the rolling public ZIP.
 - All 526 Windows headless CTest entries passed in 227 seconds from a new build directory with compiler caching disabled. The Windows offline verifier passed its own fixtures and a freshly rendered demo. Eleven local workflow classifications passed. Hosted CI will exercise the workflow on a PR or main push.
-- The audio and editing fixes are on `feat/windows-song-workflow`. Publication is pending Dan's decision on updating the public alpha.
+- The audio and editing fixes are on `feat/windows-song-workflow`. Dan approved the main push and its normal rolling Windows alpha update. The integrated head includes the Stop/locate regression from PR #13 and the tempo-edit preparation from PR #14.
 
 ## 2026-12-08 - Test songs without opening a physical audio device
 
@@ -49,6 +49,13 @@ Older entries below are dated history, not competing "Now" instructions.
 - The startup project now uses the open device's buffer size for its first playback graph. On Dan's 48 kHz device the old build showed Play but stayed at frame zero for eight seconds.
 - A private Windows desktop ran the app with a scratch copy of the audio and MIDI demo. Play, Stop, Home and replay advanced the counter and produced a measured mix on both passes. The first advancing frame was visible within 51 ms of each Play. The native launch regression passed all nine assertions.
 - The working base is PR #14 at `632b7e32`, which includes PR #13. Continue with piano-roll phrase editing.
+
+## 2026-12-02 - Prepare audio for a proposed tempo edit (unit 6, listening build)
+
+- The stretch worker can prepare multiple Musical clips from their original audio and a proposed tempo map. It keeps one running job and the newest waiting request. Cancellation or failure discards the batch. Full Open uses the same preparation.
+- Windows Release built the listening app. The stretch worker passed 259 assertions, the saved-song Open/Play smoke passed 222, and the complete headless suite passed 491/491. Engine critic reviewed cancellation, source ownership and the batch budget.
+- The separate playback regression exercises Stop, locate recall and replay across the saved tempo change. [PR #13](https://github.com/DanielKinsner/yes-daw/pull/13)
+- Unit 8 will recheck the current song and undo history, then apply the edit and prepared audio together. Imported-clip editing and export remain pending. The renderer is listening-build only and the library-wide resource claim remains unverified.
 
 ## 2026-11-23 - First listen delivered: one saved audio clip follows 120 to 90 BPM
 

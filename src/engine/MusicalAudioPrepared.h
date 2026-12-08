@@ -12,7 +12,7 @@ namespace yesdaw::engine {
 
 enum class ListeningPrepareStatus
 {
-    Ok, InvalidInput, GeometryRefused, ChannelRefused, CutRefused, ConfigurationUnsupported,
+    Ok, Cancelled, InvalidInput, GeometryRefused, ChannelRefused, CutRefused, ConfigurationUnsupported,
     ResourceLimit, MusicalQuietPathUnsupported, MusicalBoundaryContextUnsupported, EnvelopeRefused
 };
 
@@ -23,10 +23,12 @@ inline constexpr MusicalAudioPreparationIdentity listeningIdentity { 1, 1, 1, { 
 inline ListeningPrepareStatus prepareListeningClip (const Clip& clip, const Asset& asset,
     const std::shared_ptr<const AssetSamples>& original, const std::shared_ptr<const AssetSamples>& mapped,
     const std::shared_ptr<const MusicalAudioClock>& clock,
-    MusicalAudioLimits limits, ListeningClipAudio& out)
+    MusicalAudioLimits limits, ListeningClipAudio& out, const std::atomic<bool>* cancel = nullptr)
 {
     using Status = ListeningPrepareStatus;
     using namespace musical_process_detail;
+    const auto cancelled = [cancel] { return cancel && cancel->load (std::memory_order_acquire); };
+    if (cancelled()) return Status::Cancelled;
     if (out.request_ || out.samples_ || !clock || !original || !mapped || !asset.isValid() || !clip.sourceWindowFits (asset)
         || clip.timeBase != TimeBase::TempoLocked)
         return Status::InvalidInput;
@@ -60,10 +62,12 @@ inline ListeningPrepareStatus prepareListeningClip (const Clip& clip, const Asse
             ResampleQuality::LivePlayback, window, listeningIdentity, {}, limits, request);
         if (captured.status == MusicalAudioChannelStatus::ResourceLimit) return Status::ResourceLimit;
         if (captured.status != MusicalAudioChannelStatus::Ok) return Status::ChannelRefused;
+        if (cancelled()) return Status::Cancelled;
         std::shared_ptr<const MusicalAudioChannelPlan> channels;
         const auto classified = buildMusicalAudioChannelPlan (request, limits, channels);
         if (classified.status == MusicalAudioChannelStatus::ResourceLimit) return Status::ResourceLimit;
         if (classified.status != MusicalAudioChannelStatus::Ok) return Status::ChannelRefused;
+        if (cancelled()) return Status::Cancelled;
         const auto physical = channels->physicalChannels();
         const auto logical = channels->logicalChannels();
         const auto frames = static_cast<std::uint64_t> (window.frameCount());
@@ -91,18 +95,21 @@ inline ListeningPrepareStatus prepareListeningClip (const Clip& clip, const Asse
         if (cut.status == MusicalAudioCutStatus::ResourceLimit) return Status::ResourceLimit;
         if (cut.status != MusicalAudioCutStatus::Ok) return Status::CutRefused;
 
+        if (cancelled()) return Status::Cancelled;
         Stretcher stretch (0);
         stretch.presetDefault (physical, static_cast<float> (rate));
         if (stretch.blockSamples() != block || stretch.intervalSamples() != hop)
             return Status::ConfigurationUnsupported;
         std::vector<float> scratch (static_cast<std::size_t> (scratchCount));
-        const auto sequence = runSequence (stretch, *channels, *cuts, scratch);
+        const auto sequence = runSequence (stretch, *channels, *cuts, scratch, cancel);
+        if (sequence.status == SequenceStatus::Cancelled) return Status::Cancelled;
         if (sequence.status == SequenceStatus::MusicalQuietPathUnsupported) return Status::MusicalQuietPathUnsupported;
         if (sequence.status == SequenceStatus::GeometryRefused) return Status::GeometryRefused;
         if (sequence.status == SequenceStatus::MusicalBoundaryContextUnsupported)
             return Status::MusicalBoundaryContextUnsupported;
         if (sequence.status != SequenceStatus::Ok) return Status::ConfigurationUnsupported;
 
+        if (cancelled()) return Status::Cancelled;
         auto pcm = std::make_shared<AssetSamples>();
         pcm->frames = frames;
         pcm->channels = logical;
@@ -111,6 +118,7 @@ inline ListeningPrepareStatus prepareListeningClip (const Clip& clip, const Asse
         for (std::size_t i = 0; i < frames; ++i)
             for (unsigned c = 0; c < logical; ++c)
                 pcm->interleaved[i * logical + c] = sequence.retained[i * physical + projection[c]];
+        if (cancelled()) return Status::Cancelled;
         CompiledTempoMap inverse;
         if (faded && !CompiledTempoMap::build ({ rows.data(), rows.size() }, clock->sampleRate(), inverse))
             return Status::EnvelopeRefused;

@@ -2,6 +2,8 @@
 
 #include "engine/MusicalAudioChannelPlan.h"
 
+#include <atomic>
+
 namespace yesdaw::engine {
 
 enum class ListeningPrepareStatus;
@@ -17,7 +19,7 @@ public:
 private:
     friend ListeningPrepareStatus prepareListeningClip (const Clip&, const Asset&,
         const std::shared_ptr<const AssetSamples>&, const std::shared_ptr<const AssetSamples>&,
-        const std::shared_ptr<const MusicalAudioClock>&, MusicalAudioLimits, ListeningClipAudio&);
+        const std::shared_ptr<const MusicalAudioClock>&, MusicalAudioLimits, ListeningClipAudio&, const std::atomic<bool>*);
     std::shared_ptr<const MusicalAudioChannelRequest> request_;
     std::shared_ptr<const AssetSamples> samples_;
     Clip clip_;
