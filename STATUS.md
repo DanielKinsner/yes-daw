@@ -8,6 +8,12 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Play a saved song immediately after Windows launch
+
+- The startup project now uses the open device's buffer size for its first playback graph. On Dan's 48 kHz device the old build showed Play but stayed at frame zero for eight seconds.
+- A private Windows desktop ran the app with a scratch copy of the audio and MIDI demo. Play, Stop, Home and replay advanced the counter and produced a measured mix on both passes. The first advancing frame was visible within 51 ms of each Play. The native launch regression passed all nine assertions.
+- The working base is PR #14 at `632b7e32`, which includes PR #13. Continue with piano-roll phrase editing.
+
 ## 2026-11-23 - First listen delivered: one saved audio clip follows 120 to 90 BPM
 
 - Windows test build and song: `outputs/musical-audio-first-listen-2026-11-23/YesDaw-First-Listen.zip`. Extract, run YesDaw.exe, press Ctrl+O, choose the **Pulse - 120 to 90.yesdaw** folder, and press Play. The 997 Hz pulses slow from two per second to one every two-thirds of a second after the first four beats.

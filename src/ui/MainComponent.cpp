@@ -1762,6 +1762,16 @@ MainComponent::MainComponent (yesdaw::ui::MainComponentFileChoices choices, bool
     hideMixerControlsBehindDockTab();   // G3.2 checkpoint FIX 1
 
     recordStartupStage ("configure-mixer-layout");
+    // Size the first playback graph for the open device. The project opened at launch
+    // otherwise keeps the model's 128-frame default and rejects larger device callbacks.
+    juce::String audioOpenError;
+    if (desktopAudioRequested)
+    {
+        audioOpenError = initialiseDesktopAudio (audioDeviceManager, recordStartupStage);
+        recordStartupStage ("initialise-audio-device");
+        if (auto* device = audioDeviceManager.getCurrentAudioDevice())
+            appModel.setPlaybackMaxBlockSize (device->getCurrentBufferSizeSamples());
+    }
     if (desktopAudioRequested || fileChoices.initialiseSessionAtLaunch)
     {
         // Native shell only: remember and reopen the last project so a crash-then-relaunch reaches
@@ -1886,14 +1896,8 @@ MainComponent::MainComponent (yesdaw::ui::MainComponentFileChoices choices, bool
 
     if (desktopAudioRequested)
     {
-        // Request stereo input so the shipped Record button can capture real audio (P0-1); fall
-        // back to output-only when no input device exists so playback never regresses.
-        const juce::String error = initialiseDesktopAudio (audioDeviceManager, recordStartupStage);
-        recordStartupStage ("initialise-audio-device");
-        if (error.isEmpty())
+        if (audioOpenError.isEmpty())
         {
-            if (juce::AudioIODevice* device = audioDeviceManager.getCurrentAudioDevice())
-                appModel.setPlaybackMaxBlockSize (device->getCurrentBufferSizeSamples());
             audioDeviceManager.addAudioCallback (this);
             ++audioCallbackAdds;   // G0.1 probe: the one legitimate startup registration
             desktopAudioCallbackRegistered = true;
@@ -1904,7 +1908,7 @@ MainComponent::MainComponent (yesdaw::ui::MainComponentFileChoices choices, bool
         {
             // R4: a soundless app must say why instead of sitting silent.
             appModel.reportStatus (
-                "No audio device could be opened: " + error.toStdString(), true);
+                "No audio device could be opened: " + audioOpenError.toStdString(), true);
         }
         // Also expose available choices when opening failed, so device selection
         // remains a recovery path for a soundless launch.

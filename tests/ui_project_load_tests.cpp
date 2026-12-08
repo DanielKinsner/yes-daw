@@ -39,6 +39,40 @@ void seedAudioBundle (const std::filesystem::path& directory)
 
 } // namespace
 
+TEST_CASE ("a saved song plays on the open desktop device immediately after launch",
+           "[ui][input][project-load][startup-playback]")
+{
+    juce::MessageManager::getInstance();
+    const auto directory = loadTestDirectory();
+    seedAudioBundle (directory);
+    auto shell = yesdaw::ui::createNativeMainComponent (directory / "audio.yesdaw", directory / "session");
+    const auto initial = yesdaw::ui::snapshotMainComponent (*shell);
+    REQUIRE (initial.context.projectLoaded);
+    if (! initial.desktopAudioOpen)
+    {
+        shell.reset();
+        std::filesystem::remove_all (directory);
+        SKIP ("no desktop playback device available");
+    }
+
+    REQUIRE (shell->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    auto snapshot = initial;
+    do
+    {
+        std::this_thread::sleep_for (std::chrono::milliseconds (20));
+        (void) yesdaw::ui::serviceMainComponentUiTimer (*shell);
+        snapshot = yesdaw::ui::snapshotMainComponent (*shell);
+    } while ((snapshot.context.playheadFrame == 0
+              || snapshot.deviceAudioNonSilentBlockCount == initial.deviceAudioNonSilentBlockCount)
+             && std::chrono::steady_clock::now() < deadline);
+
+    REQUIRE (snapshot.context.playheadFrame > 0);
+    REQUIRE (snapshot.deviceAudioNonSilentBlockCount > initial.deviceAudioNonSilentBlockCount);
+    shell.reset();
+    std::filesystem::remove_all (directory);
+}
+
 TEST_CASE ("prepared project load owns decoded audio after the shell result is destroyed",
            "[ui][input][project-load][prepared-project-load]")
 {
