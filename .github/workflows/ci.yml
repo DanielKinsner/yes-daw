@@ -1,24 +1,9 @@
 name: ci
 
-# The mechanical gate. Every push to main and every PR builds the app and runs the headless,
-# self-asserting DSP check on Windows + Linux + macOS (H0's exit names Win+mac; Linux is the
-# cheapest portability signal and where the RTSan leg will live). A green check here IS the
-# verification — no human reads a diff or listens to the tone.
-#
-# CI builds the GUI app (proves it compiles + links) but never RUNS it (runners have no display
-# or audio device). Only the pure, headless YesDawCheck is executed, via ctest.
-#
-# Everything runs through the `ci` CMake preset (Ninja/Release) so the cloud and all three of
-# Dan's machines invoke it byte-identically and path-free.
-#
-# Speed (2026-08-11): two mechanisms, neither weakens the gate.
-# 1. sccache (GitHub Actions cache backend) fronts the compilers on the heavy build jobs, so a
-#    commit only recompiles the translation units it touched. Cache misses fall back to a plain
-#    compile. An unavailable cache startup also compiles directly; all build/test gates remain.
-# 2. A docs-only push (every changed path is docs/ or *.md) skips the build jobs entirely: its
-#    tree is code-identical to its parent, whose own exact-head run already proved all nine jobs.
-#    The classifier is deliberately conservative — PRs, first commits, and anything unrecognized
-#    run the full matrix.
+# Build the app and run headless checks on Windows, Linux and macOS.
+# UI-only PRs use the platform and package checks. Engine and build changes, and every
+# code push to main, also run both sanitizers. Docs-only changes need just classification.
+# The platform builds start with fresh configuration and compiler outputs on each hosted runner.
 
 on:
   push:
@@ -32,43 +17,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Docs-only fast path: classify the diff. Conservative by construction — only a push whose
-  # entire parent diff is documentation may skip the build jobs; every other shape (PR, first
-  # commit, diff error, any non-docs path) runs the full matrix.
   changes:
     name: Classify diff (docs-only fast path)
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      sanitizers: ${{ steps.classify.outputs.sanitizers }}
+      desktop_tools: ${{ steps.classify.outputs.desktop_tools }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      # The WHOLE pushed range must be docs-only, not just its last commit: GitHub runs only the head
-      # of a multi-commit push, so a docs commit on top would otherwise skip the code commits beneath
-      # it (2026-10-05: three code commits were reported green by a 7 s docs-only run). The range
-      # starts at the previous head, which had its own run. A missing or unfetchable previous head
-      # (new branch, force-push) runs the full matrix.
+      # Compare the whole push, or the tested PR merge against its base. Unknown ranges run everything.
       - id: classify
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           code=true
-          if [ "${{ github.event_name }}" = "push" ] && [ -n "${BEFORE:-}" ] \
-             && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
-             && git fetch --no-tags --depth=1 origin "$BEFORE" >/dev/null 2>&1; then
-            changed="$(git diff --name-only "$BEFORE" HEAD)"
-            echo "changed files:"
-            echo "$changed"
-            # Allowlist: docs/** and *.md anywhere. Anything else keeps code=true.
-            if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^docs/|\.md$'; then
-              code=false
+          sanitizers=true
+          desktop_tools=true
+          paths="$RUNNER_TEMP/yesdaw-changed-paths"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] &&
+             git fetch --no-tags --depth=1 origin "$BEFORE" &&
+             git diff --no-renames --name-only -z "$BEFORE" HEAD > "$paths" && [ -s "$paths" ]; then
+            code=false
+            sanitizers=false
+            desktop_tools=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                tools/*session-drive*|.github/workflows/ci.yml|CMakeLists.txt|CMakePresets.json) desktop_tools=true ;;
+              esac
+              case "$path" in
+                docs/*|*.md) ;;
+                src/ui/*|tests/ui_*_tests.cpp) code=true ;;
+                *) code=true; sanitizers=true ;;
+              esac
+            done < "$paths"
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$code" = true ]; then
+              sanitizers=true
             fi
           fi
-          echo "docs-only fast path: code=$code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "sanitizers=$sanitizers" >> "$GITHUB_OUTPUT"
+          echo "desktop_tools=$desktop_tools" >> "$GITHUB_OUTPUT"
 
   build-and-test:
     name: ${{ matrix.name }}
@@ -82,8 +75,6 @@ jobs:
           - { name: Linux,   os: ubuntu-22.04 }
           - { name: macOS,   os: macos-15 }
     runs-on: ${{ matrix.os }}
-    env:
-      SCCACHE_GHA_ENABLED: "true"
 
     steps:
       - uses: actions/checkout@v4
@@ -124,21 +115,6 @@ jobs:
       - name: Get CMake + Ninja (consistent across all runners)
         uses: lukka/get-cmake@latest
 
-      - name: Set up sccache (compiler cache)
-        uses: mozilla/sccache-action@v0.0.9
-        with:
-          disable_annotations: true
-
-      # Cache the fetched JUCE + Catch2 sources so we don't re-clone them every run.
-      # Keyed to the pinned tags + CMakeLists so bumping a dependency busts the cache.
-      - name: Cache fetched dependencies
-        uses: actions/cache@v4
-        with:
-          path: build-ci/_deps
-          key: deps-${{ runner.os }}-juce8.0.4-catch3.7.1-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: |
-            deps-${{ runner.os }}-juce8.0.4-catch3.7.1-
-
       - name: Test CI cache fallback
         run: cmake "-DTEST_ROOT=${{ runner.temp }}/ci-configure-regression" -P tools/tests/configure-ci-tests.cmake
 
@@ -153,20 +129,46 @@ jobs:
           pwsh -NoProfile -File tools/tests/clang-position-footprint-policy-tests.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Configure (Release — Debug hangs on JUCE asserts in CI)
-        id: configure
-        run: cmake -DYESDAW_CI_CACHE_PROBE=startup -P tools/configure-ci.cmake
+      - name: Configure a clean Release build
+        run: cmake --fresh --preset ci
 
       - name: Build (GUI app + headless test)
         run: cmake --build --preset ci
 
-      - name: sccache stats
-        if: steps.configure.outputs.cache_enabled == 'true'
-        continue-on-error: true
-        run: sccache --show-stats
+      - name: Run headless tests
+        run: ctest --preset headless
 
-      - name: Test (headless DSP self-check)
-        run: ctest --preset ci
+      - name: Test the Windows desktop capture fixture
+        if: runner.os == 'Windows' && needs.changes.outputs.desktop_tools == 'true'
+        run: ctest --test-dir build-ci -L desktop-drive --no-tests=error --output-on-failure
+
+      - name: Alpha-verify self-test (POSIX)
+        if: runner.os == 'Linux'
+        run: tools/alpha-verify.sh --self-test
+
+      - name: Alpha-verify self-test (Windows)
+        if: runner.os == 'Windows'
+        run: powershell -ExecutionPolicy Bypass -File tools\alpha-verify.ps1 -SelfTest
+
+      # H17 CP2: the full POSITIVE pass — generate a real demo bundle+mix (--make-demo) then run all 5
+      # alpha asserts on it. This closes CP5's mechanical gate end-to-end (positive + negative) in CI.
+      - name: Make demo + alpha-verify POSITIVE pass (POSIX)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sc="build-ci/YesDawSelfCheck_artefacts/Release/YesDawSelfCheck"
+          demo="$(mktemp -d)"
+          "$sc" --make-demo "$demo"
+          tools/alpha-verify.sh --bundle "$demo/demo.yesdaw" --wav "$demo/demo.wav"
+
+      - name: Make demo + alpha-verify POSITIVE pass (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $sc = "build-ci\YesDawSelfCheck_artefacts\Release\YesDawSelfCheck.exe"
+          $demo = Join-Path $env:RUNNER_TEMP ("demo-" + [System.Guid]::NewGuid().ToString('N'))
+          & $sc --make-demo $demo
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File tools\alpha-verify.ps1 -Bundle "$demo\demo.yesdaw" -Wav "$demo\demo.wav"
 
   # Real-time safety: compile the pure tests with -fsanitize=realtime and run them. RTSan ABORTS if any
   # [[clang::nonblocking]] (YESDAW_RT_HOT) hot path ever allocates, locks, or does I/O. That now spans the
@@ -176,7 +178,7 @@ jobs:
   rtsan:
     name: RTSan (audio thread no-alloc)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.sanitizers == 'true'
     runs-on: ubuntu-24.04
     env:
       RTSAN_OPTIONS: "halt_on_error=1:suppressions=${{ github.workspace }}/rtsan_suppressions.txt"
@@ -214,7 +216,7 @@ jobs:
   tsan:
     name: TSan (audio<->control data races)
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.sanitizers == 'true'
     runs-on: ubuntu-24.04
     env:
       TSAN_OPTIONS: "halt_on_error=1"
@@ -406,85 +408,3 @@ jobs:
           gh release upload alpha-latest "$zip" --clobber
           gh release edit alpha-latest --notes "$notes"
           echo "published $(basename "$zip") as alpha-latest ($ver)"
-
-  # H17 CP5: exercise tools/alpha-verify (the alpha-gate mechanical companion). Builds only the
-  # YesDawSelfCheck CLI, then runs the script's --self-test, which proves each of the 5 alpha asserts
-  # FAILS on a synthetic bad input (empty export, garbage WAV, out-of-range loudness, non-bundle,
-  # missing autosave) — the implementer-brief #8 negative controls. The full POSITIVE pass needs a
-  # real produced song (CP2 / an owner session) and is intentionally not run here. Both the POSIX
-  # (.sh) and Windows (.ps1) scripts are covered.
-  alpha-verify:
-    name: Alpha-verify self-test (${{ matrix.name }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux,   os: ubuntu-22.04 }
-          - { name: Windows, os: windows-latest }
-    runs-on: ${{ matrix.os }}
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Linux deps
-        if: runner.os == 'Linux'
-        timeout-minutes: 14
-        run: bash tools/install-linux-deps.sh base
-
-      - name: Set up MSVC environment
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Get CMake + Ninja (consistent across all runners)
-        uses: lukka/get-cmake@latest
-
-      - name: Set up sccache (compiler cache)
-        uses: mozilla/sccache-action@v0.0.9
-        with:
-          disable_annotations: true
-
-      - name: Cache fetched dependencies
-        uses: actions/cache@v4
-        with:
-          path: build-ci/_deps
-          key: deps-${{ runner.os }}-juce8.0.4-catch3.7.1-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: |
-            deps-${{ runner.os }}-juce8.0.4-catch3.7.1-
-
-      - name: Configure (Release)
-        id: configure
-        run: cmake -DYESDAW_CI_CACHE_PROBE=startup -P tools/configure-ci.cmake
-
-      - name: Build the self-check CLI
-        run: cmake --build --preset ci --target YesDawSelfCheck
-
-      - name: Alpha-verify self-test (POSIX)
-        if: runner.os == 'Linux'
-        run: tools/alpha-verify.sh --self-test
-
-      - name: Alpha-verify self-test (Windows)
-        if: runner.os == 'Windows'
-        run: powershell -ExecutionPolicy Bypass -File tools\alpha-verify.ps1 -SelfTest
-
-      # H17 CP2: the full POSITIVE pass — generate a real demo bundle+mix (--make-demo) then run all 5
-      # alpha asserts on it. This closes CP5's mechanical gate end-to-end (positive + negative) in CI.
-      - name: Make demo + alpha-verify POSITIVE pass (POSIX)
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          sc="build-ci/YesDawSelfCheck_artefacts/Release/YesDawSelfCheck"
-          demo="$(mktemp -d)"
-          "$sc" --make-demo "$demo"
-          tools/alpha-verify.sh --bundle "$demo/demo.yesdaw" --wav "$demo/demo.wav"
-
-      - name: Make demo + alpha-verify POSITIVE pass (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          $sc = "build-ci\YesDawSelfCheck_artefacts\Release\YesDawSelfCheck.exe"
-          $demo = Join-Path $env:RUNNER_TEMP ("demo-" + [System.Guid]::NewGuid().ToString('N'))
-          & $sc --make-demo $demo
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          powershell -ExecutionPolicy Bypass -File tools\alpha-verify.ps1 -Bundle "$demo\demo.yesdaw" -Wav "$demo\demo.wav"

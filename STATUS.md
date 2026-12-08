@@ -8,6 +8,13 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Reduce duplicate CI builds and verify from an empty build directory
+
+- The Windows, Linux and macOS test jobs configure from scratch. The Windows and Linux jobs also run the offline song verifier against their existing self-check binaries, eliminating two jobs that built them again.
+- CI runs six jobs for an ordinary UI-only PR, eight for engine/build changes or a code push to main, and one for documentation. The Windows desktop capture fixture runs when its tooling or CI configuration changes. Main's Windows package job still publishes the rolling public ZIP.
+- All 526 Windows headless CTest entries passed in 227 seconds from a new build directory with compiler caching disabled. The Windows offline verifier passed its own fixtures and a freshly rendered demo. Eleven local workflow classifications passed. Hosted CI will exercise the workflow on a PR or main push.
+- The audio and editing fixes are on `feat/windows-song-workflow`. Publication is pending Dan's decision on updating the public alpha.
+
 ## 2026-12-08 - Test songs without opening a physical audio device
 
 - The native-shell layout check now loads its private session with audio disabled. The saved-song hardware regression remains available explicitly with `YesDawUiInputCheck "[hardware]"`.
