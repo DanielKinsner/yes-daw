@@ -1657,6 +1657,7 @@ private:
     TooltipScrollBar mixerStripScrollBar { false };
     // Piano-roll viewport (E10): transient view state; the surface builder is the clamp
     // authority (mutable because paint-side snapshots re-clamp against the current clip).
+    mutable yesdaw::engine::EntityId pianoRollViewportClip {};
     mutable int pianoRollViewLowKey = yesdaw::ui::UiThemeLayout::pianoRollDefaultLowKey;
     mutable double pianoRollViewZoom = 1.0;
     mutable yesdaw::engine::Tick pianoRollViewScrollTicks = 0;

@@ -338,7 +338,26 @@ yesdaw::ui::UiPianoRollSurfaceSnapshot MainComponent::currentPianoRollSurface() 
         // Piano-roll viewport (E10): the surface publishes the CLAMPED view so every paint,
         // hit-test, and gesture consumer shares one law.
         // G3.2 FIX 3: the key window follows the roll's grid height (one law with the geometry).
-        surface.viewKeyCount = pianoRollCanvasGeometry (pianoRollInput.getBounds().withZeroOrigin()).visibleKeys;
+        const auto geometry = pianoRollCanvasGeometry (pianoRollInput.getLocalBounds());
+        surface.viewKeyCount = geometry.visibleKeys;
+        if (dockShowsPianoRoll() && ! geometry.grid.isEmpty() && midiClipId != pianoRollViewportClip)
+        {
+            pianoRollViewportClip = midiClipId;
+            const int rows = surface.viewKeyCount;
+            const auto visible = [&] (const auto& note) {
+                return note.key >= pianoRollViewLowKey && note.key < pianoRollViewLowKey + rows;
+            };
+            if (! surface.notes.empty() && std::none_of (surface.notes.begin(), surface.notes.end(), visible))
+            {
+                const auto [low, high] = std::minmax_element (surface.notes.begin(), surface.notes.end(),
+                    [] (const auto& a, const auto& b) { return a.key < b.key; });
+                const auto first = std::min_element (surface.notes.begin(), surface.notes.end(),
+                    [] (const auto& a, const auto& b) { return a.startTick < b.startTick; });
+                // Centre the phrase when it fits. A wider register still shows its opening note.
+                pianoRollViewLowKey = std::clamp ((low->key + high->key - rows + 1) / 2,
+                                                  first->key - rows + 1, static_cast<int> (first->key));
+            }
+        }
         pianoRollViewLowKey = std::clamp (
             pianoRollViewLowKey,
             yesdaw::ui::UiThemeLayout::pianoRollKeyMin,

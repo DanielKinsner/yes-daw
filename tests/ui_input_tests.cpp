@@ -14203,6 +14203,47 @@ TEST_CASE ("the piano roll follows the double-clicked timeline MIDI clip",
     REQUIRE (notesOnTrack (2) == 1u);
 }
 
+TEST_CASE ("opening a high-register MIDI clip reveals its notes and keeps later manual scrolling",
+           "[ui][input][shell][pianoroll][roll-reveal]")
+{
+    const auto bundle = makeTempBundlePath ("roll-reveal");
+    MainComponentFileChoices choices;
+    choices.chooseNewProjectBundle = [bundle] { return bundle; };
+    auto shell = makeShell (std::move (choices));
+    clickButton (requireButtonForAction (*shell, UiActionId::ProjectNew));
+    yesdaw::ui::mainComponentDispatchAction (*shell, UiActionId::TimelineMidiClipAdd);
+    auto& roll = requirePianoRollComponent (*shell);
+    REQUIRE (shell->keyPressed (juce::KeyPress ('2')));
+    mouseDownAt (roll, pianoRollGridBounds (roll).getCentre());
+    for (int octave = 0; octave < 3; ++octave)
+        yesdaw::ui::mainComponentDispatchAction (*shell, UiActionId::PianoRollNoteOctaveUp);
+    const auto pitch = readProjectSnapshot (bundle).midiClips.at (0).notes.at (0).key;
+    REQUIRE (pitch > 80);
+    clickButton (requireButtonForAction (*shell, UiActionId::ProjectSave));
+    shell.reset();
+
+    MainComponentFileChoices reopen;
+    reopen.chooseOpenProjectBundle = [bundle] { return bundle; };
+    shell = makeShell (std::move (reopen));
+    clickButton (requireButtonForAction (*shell, UiActionId::ProjectOpen));
+    REQUIRE (shell->keyPressed (juce::KeyPress ('p')));
+    const auto rowIsVisible = [&] {
+        const auto rows = yesdaw::ui::mainComponentPianoRollKeyRows (*shell);
+        return std::any_of (rows.begin(), rows.end(), [pitch] (const auto& row) { return row.key == pitch; });
+    };
+    REQUIRE (rowIsVisible());
+    auto& openedRoll = requirePianoRollComponent (*shell);
+    const auto point = pianoRollGridBounds (openedRoll).getCentre();
+    const auto event = makeMouseEvent (openedRoll, point, point, false, 1, juce::ModifierKeys {});
+    juce::MouseWheelDetails down {};
+    down.deltaY = -0.4f;
+    for (int i = 0; i < 32; ++i)
+        openedRoll.mouseWheelMove (event, down);
+    REQUIRE_FALSE (rowIsVisible());
+    shell.reset();
+    std::filesystem::remove_all (bundle);
+}
+
 TEST_CASE ("the piano roll viewport scrolls all 128 keys and zooms and scrolls time",
            "[ui][input][shell][pianoroll][roll-viewport]")
 {

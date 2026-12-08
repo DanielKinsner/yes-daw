@@ -8,6 +8,12 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Show the music when opening a MIDI clip
+
+- The piano roll brings the phrase into view if every note in a newly opened clip is offscreen. It keeps existing scroll positions while editing the same clip.
+- In the Windows demo the old view showed keys 48–59 and none of the four notes. The new view showed keys 60–71, including three notes and the opening pitch. The saved high-register clip and manual-scroll regression passed.
+- The native app also replayed from a ruler click near 0.5 s, reopened all six edited notes on ordinary launch and exported 242,539 stereo frames through the Windows Save dialog.
+
 ## 2026-12-08 - Repeat a chord or phrase in the piano roll
 
 - Ctrl+D and Duplicate Notes copy the whole selection after its last note. Chords, gaps and note properties carry across, the copies stay selected and one Undo removes the repeat.
