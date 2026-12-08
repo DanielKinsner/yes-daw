@@ -1788,14 +1788,16 @@ std::unique_ptr<juce::Component> createMainComponent()
 }
 
 std::unique_ptr<juce::Component> createNativeMainComponent (std::filesystem::path openBundleAtLaunch,
-                                                            std::filesystem::path sessionStateDirectory)
+                                                            std::filesystem::path sessionStateDirectory,
+                                                            bool requestDesktopAudio)
 {
     yesdaw::ui::MainComponentFileChoices choices = makeNativeFileChoices();
+    choices.initialiseSessionAtLaunch = true;
     choices.openBundleAtLaunch = std::move (openBundleAtLaunch);
     if (! sessionStateDirectory.empty())
     {
         choices.sessionStateDirectory = std::move (sessionStateDirectory);
-        return std::make_unique<MainComponent> (std::move (choices), true);
+        return std::make_unique<MainComponent> (std::move (choices), requestDesktopAudio);
     }
 
     // G0.1: the Session drive's launch-time seams. Both are absolute paths; anything else is
@@ -1821,7 +1823,7 @@ std::unique_ptr<juce::Component> createNativeMainComponent (std::filesystem::pat
     if (sessionDir.isNotEmpty() && juce::File::isAbsolutePath (sessionDir))
         choices.sessionStateDirectory = pathFromJuceFile (juce::File (sessionDir));
 
-    return std::make_unique<MainComponent> (std::move (choices), true);
+    return std::make_unique<MainComponent> (std::move (choices), requestDesktopAudio);
 }
 
 std::unique_ptr<juce::Component> createMainComponent (MainComponentFileChoices fileChoices)

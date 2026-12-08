@@ -573,6 +573,7 @@ if (YESDAW_BUILD_APPS)
     add_test(NAME YesDawSessionDriveCaptureCheck
              COMMAND powershell -NoProfile -ExecutionPolicy Bypass
                      -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/test-session-drive-capture.ps1)
+    set_tests_properties(YesDawSessionDriveCaptureCheck PROPERTIES LABELS desktop-drive)
     add_test(NAME YesDawVerifyHardwareSelfTest
              COMMAND powershell -NoProfile -ExecutionPolicy Bypass
                      -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/verify-hardware.ps1 -SelfTest)

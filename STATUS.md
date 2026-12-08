@@ -8,6 +8,12 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-08 - Test songs without opening a physical audio device
+
+- The native-shell layout check now loads its private session with audio disabled. The saved-song hardware regression remains available explicitly with `YesDawUiInputCheck "[hardware]"`.
+- Use `ctest --preset headless` for routine verification. It includes the device-free chooser tests. The screenshot tool's overlapping-window fixture needs an interactive Windows desktop and remains available with `ctest --test-dir build-ci -L desktop-drive`.
+- The fresh Windows build passed 711 startup, editing and project assertions and 4,319 action assertions. Offline render, WAV re-import and saved-song verification passed. Earlier native playback was checked with the 48 kHz device.
+
 ## 2026-12-08 - Verify the visible piano-roll rows and shortcut reference
 
 - The input tests click notes in the displayed register, including after the dock is resized. All 701 assertions for note editing, dragging and quantizing passed on Windows.

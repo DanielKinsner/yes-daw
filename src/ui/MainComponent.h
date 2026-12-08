@@ -170,7 +170,8 @@ struct MainComponentSnapshot
 // over the variable: the harness constructs the shipped shell against a temp directory so a
 // test never reopens whatever project the machine's owner last had open.
 [[nodiscard]] std::unique_ptr<juce::Component> createNativeMainComponent (std::filesystem::path openBundleAtLaunch,
-                                                                          std::filesystem::path sessionStateDirectory = {});
+                                                                          std::filesystem::path sessionStateDirectory = {},
+                                                                          bool requestDesktopAudio = true);
 // G0.1: the State probe document for the shell as it stands right now (the SAME string the
 // timer tick writes to `stateProbePath`), so a gate can assert the schema without a file race.
 // Empty for a non-MainComponent.

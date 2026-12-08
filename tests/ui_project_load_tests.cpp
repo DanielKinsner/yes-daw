@@ -40,7 +40,7 @@ void seedAudioBundle (const std::filesystem::path& directory)
 } // namespace
 
 TEST_CASE ("a saved song plays on the open desktop device immediately after launch",
-           "[ui][input][project-load][startup-playback]")
+           "[.hardware][ui][input][project-load][startup-playback]")
 {
     juce::MessageManager::getInstance();
     const auto directory = loadTestDirectory();

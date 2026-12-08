@@ -1411,16 +1411,15 @@ double pianoRollVelocityForLaneYPixel (juce::Rectangle<int> lane, int y)
 TEST_CASE ("H12 UI input harness constructs the shipped MainComponent", "[ui][input][shell]")
 {
     juce::MessageManager::getInstance();
-    // The shipped shell (desktop audio, native choosers) against a temp session directory: the
-    // native path reopens the last-project record, and this machine's owner may well have one
-    // (found 2026-09-04 — Dan's hand-made Untitled.yesdaw turned this test red locally).
-    auto shell = yesdaw::ui::createNativeMainComponent ({}, makeTempBundlePath ("h12-session"));
+    // Exercise native startup and choosers with a private session and no device.
+    auto shell = yesdaw::ui::createNativeMainComponent ({}, makeTempBundlePath ("h12-session"), false);
     REQUIRE (shell != nullptr);
     const MainComponentSnapshot snapshot = snapshotMainComponent (*shell);
 
     REQUIRE (snapshot.isMainComponent);
     REQUIRE (snapshot.primaryFileChoicesReady);
-    REQUIRE (snapshot.desktopAudioRequested);
+    REQUIRE_FALSE (snapshot.desktopAudioRequested);
+    REQUIRE_FALSE (snapshot.desktopAudioOpen);
     // 91 shell children + the B31 drag dB readout label (hidden until a gain drag) + the E7
     // marker rename editor (hidden until a marker double-click) + the E14 per-slot FX up/down
     // pairs (5 slots x 2, hidden until inserts exist) + the E15 per-row FX param choice

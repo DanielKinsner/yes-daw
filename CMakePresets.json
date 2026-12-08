@@ -20,6 +20,12 @@
       "configurePreset": "ci",
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "headless",
+      "inherits": "ci",
+      "description": "Run without a Windows capture desktop or physical audio devices.",
+      "filter": { "exclude": { "label": "^desktop-drive$" } }
     }
   ]
 }
