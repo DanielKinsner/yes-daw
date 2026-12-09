@@ -98,6 +98,12 @@ void MainComponent::drawPianoRoll (juce::Graphics& g, juce::Rectangle<int> area)
 
     g.setColour (yesdaw::ui::UiTheme::Color::controlInsetBlack());
     g.fillRect (geometry.grid);
+    if (surface.midiClipSelected)
+    {
+        g.fillRect (geometry.ruler);
+        drawSmallLabel (g, "Playhead", { geometry.keyboard.getX(), geometry.ruler.getY(),
+                                         geometry.keyboard.getWidth(), geometry.ruler.getHeight() });
+    }
 
     for (int key = pianoRollViewHighKey (surface);
          key >= surface.viewLowKey;
@@ -178,6 +184,14 @@ void MainComponent::drawPianoRoll (juce::Graphics& g, juce::Rectangle<int> area)
     // weak, snap subdivisions fainter and only while their cells are wide enough to read.
     for (const yesdaw::ui::PianoRollGridLine& line : pianoRollGridLines (geometry, surface))
     {
+        if (surface.midiClipSelected)
+        {
+            const int divisor = line.kind == PianoRollGridLineKind::Bar ? 1
+                              : line.kind == PianoRollGridLineKind::Beat ? 2 : 4;
+            g.setColour (UiTheme::Color::rulerTick());
+            const int height = geometry.ruler.getHeight() / divisor;
+            g.fillRect (line.x, geometry.ruler.getBottom() - height, UiTheme::Layout::pianoRollGridLineWidth, height);
+        }
         g.setColour (line.kind == yesdaw::ui::PianoRollGridLineKind::Bar ? yesdaw::ui::UiTheme::Color::pianoGridStrong()
                      : line.kind == yesdaw::ui::PianoRollGridLineKind::Beat ? yesdaw::ui::UiTheme::Color::pianoGridWeak()
                      : yesdaw::ui::UiTheme::Color::pianoGridWeak().withAlpha (0.45f));
@@ -197,7 +211,9 @@ void MainComponent::drawPianoRoll (juce::Graphics& g, juce::Rectangle<int> area)
         if (x >= geometry.grid.getX() && x <= geometry.grid.getRight())
         {
             g.setColour (kText);
-            g.fillRect (x, geometry.grid.getY(), yesdaw::ui::UiTheme::Layout::pianoRollPlayheadWidth, geometry.grid.getHeight());
+            const auto head = timeline_canvas_detail::playheadHeadRect (geometry.ruler, x);
+            g.fillRect (head);
+            g.fillRect (x, head.getBottom(), UiTheme::Layout::pianoRollPlayheadWidth, geometry.grid.getBottom() - head.getBottom());
         }
     }
 

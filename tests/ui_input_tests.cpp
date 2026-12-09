@@ -18742,17 +18742,27 @@ TEST_CASE ("Piano-roll Cut, Copy and Paste carry a selected phrase to another cl
     REQUIRE (foundCopy);
     REQUIRE (foundPaste);
 
-    action (UiActionId::TransportLocateNextGrid);
+    auto* snap = dynamic_cast<juce::ComboBox*> (findChildWithComponentId (*shell, "timeline.snap.chooser"));
+    REQUIRE (snap != nullptr);
+    snap->setSelectedId (3, juce::sendNotificationSync);   // Beat
+    const auto beforeLocate = readProjectSnapshot (bundlePath);
+    CompiledTempoMap tempo;
+    REQUIRE (CompiledTempoMap::build ({ beforeLocate.tempoMap.data(), beforeLocate.tempoMap.size() },
+                                      beforeLocate.sampleRate, tempo));
+    double beatFrame = 0.0;
+    REQUIRE (tempo.frameForTick (kTicksPerQuarter, beatFrame));
+    const auto ruler = yesdaw::ui::pianoRollCanvasGeometry (roll.getLocalBounds()).ruler;
+    const juce::Point<int> point { ruler.getX() + ruler.getWidth() * 3 / 10, ruler.getCentreY() };
+    mouseDownAt (roll, point);
     const auto frame = snapshotMainComponent (*shell).context.playheadFrame;
-    REQUIRE (frame > 0);
+    REQUIRE (frame == static_cast<std::int64_t> (std::llround (beatFrame)));
+    REQUIRE (snapshotMainComponent (*shell).context.lastLocateFrame == frame);
     REQUIRE (chord ('v'));
     const auto written = readProjectSnapshot (bundlePath);
     REQUIRE (written.midiClips.size() == 2);
     REQUIRE (written.midiClips[0] == source);
     const auto& dest = written.midiClips[1];
     REQUIRE (dest.notes.size() == source.notes.size());
-    CompiledTempoMap tempo;
-    REQUIRE (CompiledTempoMap::build ({ written.tempoMap.data(), written.tempoMap.size() }, written.sampleRate, tempo));
     const auto native = [&] (Tick tick) -> Tick {
         if (! fixed) return tick;
         double at = 0.0;
@@ -18772,7 +18782,12 @@ TEST_CASE ("Piano-roll Cut, Copy and Paste carry a selected phrase to another cl
         expected.startTick = anchor + native (start) - native (source.timelineStart + source.notes[0].startTick);
         REQUIRE (dest.notes[i] == expected);
     }
-    REQUIRE (chord ('x'));  // The whole pasted phrase became the new selection.
+    // Ctrl bypasses Beat snap at the very same pixel. Locating keeps the pasted selection.
+    mouseDownAt (roll, point, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier);
+    const auto freeFrame = snapshotMainComponent (*shell).context.playheadFrame;
+    REQUIRE (freeFrame > frame);
+    REQUIRE (freeFrame < 2 * frame);
+    REQUIRE (chord ('x'));
     REQUIRE (readProjectSnapshot (bundlePath).midiClips[1].notes.empty());
     REQUIRE (chord ('z'));
     REQUIRE (readProjectSnapshot (bundlePath).midiClips[1] == dest);

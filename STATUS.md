@@ -8,6 +8,13 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-09 - Place the playhead from the piano roll
+
+- Click the ruler above the notes to set the shared playhead and last locate point. Snap follows the piano roll's grid. Hold Ctrl while clicking for a position between grid lines.
+- A ruler click keeps the notes selected. A copied chord or phrase can now be positioned and pasted entirely in the roll.
+- All 518 Windows offscreen shell tests passed from a fresh build with compiler caching disabled. The clipboard test clicked the ruler in musical and fixed-time clips. The song checks also covered clip editing, playback, save and reopen, and stereo WAV export.
+- Both piano-roll changes are on `feat/piano-roll-clipboard`.
+
 ## 2026-12-09 - Cut, copy, and paste a phrase in the piano roll
 
 - Select notes and use Ctrl+X or Ctrl+C, then Ctrl+V to place the first note at the playhead in the open MIDI clip. Chords, rests, velocities and routing travel with the phrase. Each cut or paste takes one Undo.

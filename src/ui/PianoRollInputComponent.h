@@ -37,6 +37,7 @@ namespace yesdaw::ui {
 
 struct PianoRollCanvasGeometry
 {
+    juce::Rectangle<int> ruler;
     juce::Rectangle<int> expression;
     juce::Rectangle<int> keyboard;
     juce::Rectangle<int> grid;
@@ -47,7 +48,7 @@ struct PianoRollCanvasGeometry
 
 [[nodiscard]] inline PianoRollCanvasGeometry pianoRollCanvasGeometry (juce::Rectangle<int> area) noexcept
 {
-    area.removeFromTop (yesdaw::ui::UiTheme::Layout::pianoRollHeaderHeight);
+    const auto header = area.removeFromTop (yesdaw::ui::UiTheme::Layout::pianoRollHeaderHeight);
     area.reduce (yesdaw::ui::UiTheme::Layout::pianoRollPanelInsetX,
                  yesdaw::ui::UiTheme::Layout::pianoRollPanelInsetY);
     PianoRollCanvasGeometry geometry;
@@ -65,6 +66,10 @@ struct PianoRollCanvasGeometry
     geometry.keyboard = area.removeFromLeft (yesdaw::ui::UiTheme::Layout::pianoRollKeyboardWidth);
     geometry.grid = area.reduced (yesdaw::ui::UiTheme::Layout::pianoRollGridInsetX,
                                   yesdaw::ui::UiTheme::Layout::pianoRollGridInsetY);
+    // The strip between the header controls and the keys spans the same time axis as the notes.
+    const int rulerTop = header.getBottom() - L::pianoRollHeaderButtonInsetY;
+    geometry.ruler = { geometry.grid.getX(), rulerTop, geometry.grid.getWidth(),
+                       std::max (0, geometry.grid.getY() - rulerTop) };
     geometry.visibleKeys = yesdaw::ui::UiTheme::Layout::pianoRollVisibleKeys (geometry.grid.getHeight());
     geometry.rowHeight = static_cast<float> (juce::jmax (yesdaw::ui::UiTheme::Layout::pianoRollGridMinHeight,
                                                          geometry.grid.getHeight()))
@@ -319,6 +324,7 @@ public:
     // ADR-0073: a left click on an empty roll's row (true: ran). Checked before the keyboard column's audition: safe only
     // because the row lies in the grid (pianoRollCanvasGeometry's), never over the keyboard column.
     std::function<bool (juce::Point<int>)> onEmptyRowClick;
+    std::function<void (std::int64_t)> onRulerLocated;
     std::function<void (yesdaw::engine::EntityId, yesdaw::engine::EntityId)> onNoteClicked;
     // E12: a drag moves the WHOLE selection by (tickDelta, keyDelta) anchored on the dragged
     // note; the left edge trims the note head with the end fixed.
@@ -435,6 +441,8 @@ public:
             return {};
         const yesdaw::ui::UiPianoRollSurfaceSnapshot surface = stateProvider();
         const PianoRollCanvasGeometry geometry = pianoRollCanvasGeometry (getLocalBounds());
+        if (surface.midiClipSelected && geometry.ruler.contains (position))
+            return "Click to move the playhead. Hold Ctrl to bypass snap.";
         // G1.6: the keyboard column IS interactive (a press auditions its key, G3.2), so it is
         // named like every other hovered zone — it was blind until 2026-09-04.
         if (geometry.keyboard.contains (position))
@@ -513,6 +521,18 @@ public:
         // the press holds the note, the mouse-up releases it.
         {
             const PianoRollCanvasGeometry keyGeometry = pianoRollCanvasGeometry (getLocalBounds());
+            if (surface.midiClipSelected && event.mods.isLeftButtonDown() && keyGeometry.ruler.contains (event.getPosition()))
+            {
+                auto tick = pianoRollTickForX (keyGeometry, surface, event.getPosition().x);
+                if (surface.snapEnabled && ! event.mods.isCtrlDown()
+                    && ! surface.nativeGrid.snapped (tick, surface.snapDivision, false, tick))
+                    return;
+                std::int64_t frame = 0;
+                if (onRulerLocated && surface.nativeGrid.frameForNative (
+                        std::clamp (tick, engine::Tick { 0 }, surface.timelineLength), frame))
+                    onRulerLocated (frame);
+                return;
+            }
             if (keyGeometry.keyboard.contains (event.getPosition()))
             {
                 beginAudition (pianoRollKeyAtY (keyGeometry, surface, event.getPosition().y));

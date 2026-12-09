@@ -1381,6 +1381,12 @@ MainComponent::MainComponent (yesdaw::ui::MainComponentFileChoices choices, bool
     pianoRollInput.onContextMenuRequested = [this] (yesdaw::ui::ContextMenuTarget target, int index, juce::Point<int> position) {
         openContextMenu (target, index, pianoRollInput, position);
     };
+    pianoRollInput.onRulerLocated = [this] (std::int64_t frame) {
+        appModel.showPianoRollTab();
+        (void) appModel.locatePlaybackFrame (frame);
+        refreshActionState();
+        repaintAll();
+    };
     pianoRollInput.onNoteClicked = [this] (yesdaw::engine::EntityId midiClipId,
                                            yesdaw::engine::EntityId noteId) {
         // E12: a plain press on a selected member keeps the group for the drag.
