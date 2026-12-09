@@ -8,6 +8,13 @@ Older entries below are dated history, not competing "Now" instructions.
 > **Cross-machine rule:** `git pull` at the start of a session. At the end, update this file, commit in
 > small chunks, and `git push`. Then the next machine — or the next session — is never lost.
 
+## 2026-12-09 - Cut, copy, and paste a phrase in the piano roll
+
+- Select notes and use Ctrl+X or Ctrl+C, then Ctrl+V to place the first note at the playhead in the open MIDI clip. Chords, rests, velocities and routing travel with the phrase. Each cut or paste takes one Undo.
+- Edit shows the focused editor's clipboard commands. Whole-clip commands remain reachable from the Clip menu while editing notes. The keymap and note right-click menu also list the shortcuts.
+- All 518 Windows headless shell tests and 18 action tests passed. They covered musical and fixed-time destinations, arrangement clipboard shortcuts, the Edit menu and the original right-click Duplicate action. A generated stereo WAV re-imported bit-for-bit and its bundle reopened.
+- The feature branch is `feat/piano-roll-clipboard`. The next editing priority is open.
+
 ## 2026-12-08 - Reduce duplicate CI builds and verify from an empty build directory
 
 - The Windows, Linux and macOS test jobs configure from scratch. The Windows and Linux jobs also run the offline song verifier against their existing self-check binaries, eliminating two jobs that built them again.

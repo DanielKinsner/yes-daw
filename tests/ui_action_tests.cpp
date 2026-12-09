@@ -1483,7 +1483,10 @@ TEST_CASE ("Fixed MIDI actions append stable identities and retain sibling dispa
     REQUIRE (static_cast<int> (UiActionId::ViewMixWindow) == 241);
     REQUIRE (static_cast<int> (UiActionId::TimelineMidiClipAddFixed) == 242);
     REQUIRE (static_cast<int> (UiActionId::ProjectImportMidiFixed) == 243);
-    REQUIRE (kUiActionCount == 244u);
+    REQUIRE (static_cast<int> (UiActionId::PianoRollNoteCut) == 244);
+    REQUIRE (static_cast<int> (UiActionId::PianoRollNoteCopy) == 245);
+    REQUIRE (static_cast<int> (UiActionId::PianoRollNotePaste) == 246);
+    REQUIRE (kUiActionCount == 247u);
     UiActionRegistry registry;
     for (const auto& pair : { std::pair { UiActionId::TimelineMidiClipAddFixed, UiActionId::TimelineMidiClipAdd },
                              std::pair { UiActionId::ProjectImportMidiFixed, UiActionId::ProjectImportMidi } })

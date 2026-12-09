@@ -100,6 +100,9 @@ the numpad's digits and operators spell the same chords as the main keys.
 | `Ctrl+A` | Select All Notes | `piano_roll.note.select_all` |
 | `Left` | Previous Note | `piano_roll.note.select_previous` |
 | `Right` | Next Note | `piano_roll.note.select_next` |
+| `Ctrl+X` | Cut Notes | `pianoroll.note.cut` |
+| `Ctrl+C` | Copy Notes | `pianoroll.note.copy` |
+| `Ctrl+V` | Paste Notes | `pianoroll.note.paste` |
 
 ## Mixer
 

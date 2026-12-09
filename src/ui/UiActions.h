@@ -280,6 +280,9 @@ enum class UiActionId : std::uint8_t
     ViewMixWindow,              // the layout pass, step 10: the Edit / Mix window switch (Ctrl+=, Pro Tools' chord)
     TimelineMidiClipAddFixed,
     ProjectImportMidiFixed,
+    PianoRollNoteCut,
+    PianoRollNoteCopy,
+    PianoRollNotePaste,
     Count
 };
 
@@ -400,6 +403,9 @@ enum class UiFocusContext : std::uint8_t
         case UiActionId::TransportLocateNextGrid:
         case UiActionId::TransportLocatePreviousGrid:
             return UiFocusContext::Arrange;
+        case UiActionId::PianoRollNoteCut:
+        case UiActionId::PianoRollNoteCopy:
+        case UiActionId::PianoRollNotePaste:
         case UiActionId::PianoRollNoteDelete:
         case UiActionId::PianoRollNoteOctaveDown:
         case UiActionId::PianoRollNoteOctaveUp:
@@ -570,6 +576,7 @@ struct UiActionContext
     bool snapEnabled = true;
     std::int64_t snapGridTicks = 512;
     bool clipboardHasClip = false;
+    bool clipboardHasNotes = false;
     bool metronomeEnabled = false;
     bool recordCountInEnabled = false;
     bool settingsRowVisible = false;   // G0.7: the collapsible Audio & Export settings row
@@ -1222,7 +1229,13 @@ inline constexpr std::array<UiActionDescriptor, kUiActionCount> kUiActionDescrip
     { UiActionId::TimelineMidiClipAddFixed, "timeline.midi_clip.add_fixed", "Add Fixed-time MIDI Clip", "",
       "Add MIDI clip with fixed timing", AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false },
     { UiActionId::ProjectImportMidiFixed, "project.import_midi_fixed", "Import Fixed-time MIDI File", "",
-      "Import a Standard MIDI File with fixed timing", AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false }
+      "Import a Standard MIDI File with fixed timing", AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false },
+    { UiActionId::PianoRollNoteCut, "pianoroll.note.cut", "Cut Notes", "Ctrl+X", "Cut the selected notes",
+      AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false, false, true, true },
+    { UiActionId::PianoRollNoteCopy, "pianoroll.note.copy", "Copy Notes", "Ctrl+C", "Copy the selected notes",
+      AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false, false, true, true },
+    { UiActionId::PianoRollNotePaste, "pianoroll.note.paste", "Paste Notes", "Ctrl+V", "Paste notes at the playhead",
+      AccessibilityRole::MenuItem, UiActionKind::Command, true, false, false, false, false, true }
 }};
 
 // G0.8: no Refresh / Test Device buttons in the shell. Refresh lives in the Options menu; the
@@ -1558,6 +1571,8 @@ public:
             return { false, "not enough recording Takes" };
         if (descriptor->requiresAutosaveRecovery && ! context.autosaveRecoveryPending)
             return { false, "no autosave recovery snapshot" };
+        if (id == UiActionId::PianoRollNotePaste && ! context.clipboardHasNotes)
+            return { false, "Copy or cut notes in the piano roll first" };
         if ((id == UiActionId::TimelineClipPaste || id == UiActionId::TimelineClipRepeatPaste)
             && ! context.clipboardHasClip)
             return { false, "clipboard has no clip" };
@@ -2199,6 +2214,10 @@ public:
                     ++context.trackEditCount;
                 break;
 
+            case UiActionId::PianoRollNoteCopy:
+                context.clipboardHasNotes = true;
+                break;
+            case UiActionId::PianoRollNotePaste:
             case UiActionId::PianoRollNoteAdd:
                 context.activePanel = UiPanel::PianoRoll;
                 context.midiNoteSelected = true;
@@ -2207,6 +2226,9 @@ public:
                 ++context.midiEditCount;
                 break;
 
+            case UiActionId::PianoRollNoteCut:
+                context.clipboardHasNotes = true;
+                [[fallthrough]];
             case UiActionId::PianoRollNoteDelete:
                 context.activePanel = UiPanel::PianoRoll;
                 context.midiNoteSelected = false;

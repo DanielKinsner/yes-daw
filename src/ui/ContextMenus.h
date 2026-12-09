@@ -93,8 +93,9 @@ inline constexpr std::array<ContextMenuEntry, 10> kRuler {{
 inline constexpr std::array<ContextMenuEntry, 2> kMarker {{
     { UiActionId::TimelineMarkerRemove }, { UiActionId::TimelineMarkerColourNext },   // G2.14
 }};
-inline constexpr std::array<ContextMenuEntry, 9> kNote {{
+inline constexpr std::array<ContextMenuEntry, 12> kNote {{
     { UiActionId::PianoRollNoteDuplicate }, { UiActionId::PianoRollNoteDelete },
+    { UiActionId::PianoRollNoteCut, true }, { UiActionId::PianoRollNoteCopy }, { UiActionId::PianoRollNotePaste },
     { UiActionId::PianoRollNoteQuantizeSelection, true }, { UiActionId::PianoRollNoteTranspose },
     { UiActionId::PianoRollNoteOctaveUp }, { UiActionId::PianoRollNoteOctaveDown },
     { UiActionId::PianoRollNoteSetVelocity }, { UiActionId::PianoRollNoteSetLength },

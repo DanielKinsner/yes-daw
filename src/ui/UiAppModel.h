@@ -11134,6 +11134,11 @@ public:
                 return { id, { false, "note payload required" }, false };
             }
 
+            case UiActionId::PianoRollNoteCut:
+            case UiActionId::PianoRollNoteCopy:
+                return copySelectedPianoRollNotes (id);
+            case UiActionId::PianoRollNotePaste:
+                return pastePianoRollNotes();
             case UiActionId::PianoRollNoteDelete:
                 return deleteSelectedPianoRollNotes();
 
@@ -11245,36 +11250,125 @@ public:
     }
 
 private:
-    // Repeat the selection directly after its last note, keeping chord voicings and rests.
-    // An explicit destination is used by single-note copy-drag.
+    struct NoteClipboard
+    {
+        std::vector<engine::Note> notes;
+        engine::EntityId primary;
+        engine::TimeBase timeBase = engine::TimeBase::TempoLocked;
+        engine::Tick clipStart = 0;
+        std::shared_ptr<const engine::MusicalClickMap> clock;
+    };
+
+    [[nodiscard]] static std::vector<engine::Note> notesForIds (const engine::MidiClip& clip,
+                                                                std::span<const engine::EntityId> ids)
+    {
+        std::vector<engine::Note> notes;
+        notes.reserve (ids.size());
+        for (const auto id : ids)
+        {
+            const auto* note = findNote (clip, id);
+            if (note == nullptr) return {};
+            notes.push_back (*note);
+        }
+        return notes;
+    }
+
+    [[nodiscard]] UiActionDispatchResult copySelectedPianoRollNotes (UiActionId id)
+    {
+        const auto state = registry_.stateFor (id, context_);
+        if (! state.enabled) return { id, state, false };
+        const auto* clip = findMidiClip (selectedMidiClipId_);
+        if (clip == nullptr) return { id, { false, "Select a MIDI clip first" }, false };
+        const auto ids = selectedMidiNoteIds_.empty()
+            ? std::span<const engine::EntityId> { &selectedMidiNoteId_, 1 } : selectedMidiNoteIds();
+        NoteClipboard copied { notesForIds (*clip, ids), selectedMidiNoteId_, clip->timeBase, clip->timelineStart,
+                               playback_ != nullptr ? playback_->metronomeClock() : nullptr };
+        if (copied.notes.empty()) return { id, { false, "Select notes to copy or cut" }, false };
+        if (id == UiActionId::PianoRollNoteCut)
+        {
+            const auto result = deleteSelectedPianoRollNotes();
+            if (! result.dispatched) return { id, { false, "Could not cut the selected notes" }, false };
+        }
+        else
+            ++context_.commandDispatchCount;
+        noteClipboard_ = std::move (copied);
+        context_.clipboardHasNotes = true;
+        return { id, state, true };
+    }
+
+    [[nodiscard]] UiActionDispatchResult pastePianoRollNotes()
+    {
+        const auto id = UiActionId::PianoRollNotePaste;
+        const auto state = registry_.stateFor (id, context_);
+        if (! state.enabled) return { id, state, false };
+        const auto* clip = findMidiClip (selectedMidiClipId_);
+        if (clip == nullptr) return { id, { false, "Select a MIDI clip first" }, false };
+        const auto playhead = playheadTickForClip (*clip);
+        if (! playhead || *playhead < clip->timelineStart)
+            return { id, { false, "Place the playhead inside the MIDI clip" }, false };
+        const auto start = *playhead - clip->timelineStart;
+        if (noteClipboard_.timeBase == clip->timeBase)
+            return insertPianoRollNotes (id, *clip, noteClipboard_.notes, noteClipboard_.primary, start);
+
+        // Project both ends against the tempo map at copy time when transferring notes
+        // between musical ticks and fixed frames. Anchor the resulting phrase at the playhead.
+        const auto convert = [&] (engine::Tick relative, engine::Tick& converted) {
+            if (! noteClipboard_.clock || noteClipboard_.clipStart < 0
+                || relative > INT64_MAX - noteClipboard_.clipStart) return false;
+            const auto absolute = noteClipboard_.clipStart + relative;
+            auto point = TimelineFramePoint::exact (absolute);
+            if (noteClipboard_.timeBase == engine::TimeBase::TempoLocked)
+            {
+                point.integerOrigin = 0;
+                point.offset = noteClipboard_.clock->framePosition (absolute);
+            }
+            return timelineNativeFrameTarget (noteClipboard_.clock, clip->timeBase, point, converted)
+                == TimelineCoordinateStatus::Ok;
+        };
+        auto converted = noteClipboard_.notes;
+        for (auto& note : converted)
+        {
+            engine::Tick onset = 0, end = 0;
+            if (! convert (note.startTick, onset) || ! convert (note.startTick + note.lengthTicks, end)
+                || end < onset)
+                return { id, { false, "Could not convert the timing of the copied notes" }, false };
+            note.startTick = onset;
+            note.lengthTicks = end - onset;
+        }
+        return insertPianoRollNotes (id, *clip, converted, noteClipboard_.primary, start);
+    }
+
+    // An explicit destination is used by single-note copy-drag. Duplicate repeats the phrase.
     [[nodiscard]] UiActionDispatchResult duplicatePianoRollNotes (engine::EntityId clipId,
                                                                   std::span<const engine::EntityId> noteIds,
                                                                   std::optional<engine::Tick> destination)
     {
         const auto id = UiActionId::PianoRollNoteDuplicate;
         const auto state = registry_.stateFor (id, context_);
-        if (! state.enabled)
-            return { id, state, false };
+        if (! state.enabled) return { id, state, false };
         const auto* clip = findMidiClip (clipId);
-        if (clip == nullptr || noteIds.empty())
-            return { id, { false, "no selected notes" }, false };
+        if (clip == nullptr) return { id, { false, "no selected notes" }, false };
+        return insertPianoRollNotes (id, *clip, notesForIds (*clip, noteIds), selectedMidiNoteId_, destination);
+    }
 
-        std::vector<const engine::Note*> sources;
-        sources.reserve (noteIds.size());
-        engine::Tick first = clip->timelineLength;
-        engine::Tick end = 0;
-        for (const auto noteId : noteIds)
+    [[nodiscard]] UiActionDispatchResult insertPianoRollNotes (UiActionId id, const engine::MidiClip& clip,
+        std::span<const engine::Note> sources, engine::EntityId sourcePrimary,
+        std::optional<engine::Tick> destination)
+    {
+        const auto state = registry_.stateFor (id, context_);
+        if (sources.empty()) return { id, { false, "no selected notes" }, false };
+        const auto clipId = clip.id;
+        engine::Tick first = sources.front().startTick;
+        engine::Tick end = first;
+        for (const auto& note : sources)
         {
-            const auto* note = findNote (*clip, noteId);
-            if (note == nullptr)
-                return { id, { false, "note to duplicate missing" }, false };
-            sources.push_back (note);
-            first = std::min (first, note->startTick);
-            end = std::max (end, note->startTick + note->lengthTicks);
+            first = std::min (first, note.startTick);
+            end = std::max (end, note.startTick + note.lengthTicks);
         }
         const auto start = destination.value_or (end);
-        if (start < 0 || start > clip->timelineLength - (end - first))
-            return { id, { false, "The duplicate would extend past the clip" }, false };
+        if (start < 0 || start > clip.timelineLength - (end - first))
+            return { id, { false, id == UiActionId::PianoRollNoteDuplicate ? "The duplicate would extend past the clip"
+                : "The pasted notes would extend past the clip" }, false };
 
         engine::Project nextProject = project_;
         engine::ProjectUndoStack nextUndo = undo_;
@@ -11283,19 +11377,19 @@ private:
         std::vector<engine::EntityId> copies;
         copies.reserve (sources.size());
         engine::EntityId primary;
-        for (const auto* note : sources)
+        for (const auto& note : sources)
         {
             const auto copyId = allocateSessionEntityId (0xC7u, nextProject);
             auto command = engine::ProjectEditCommand::addNote (
-                clipId, copyId, start + (note->startTick - first), note->lengthTicks, note->key,
-                note->normalizedVelocity);
-            command.notePitch = note->pitchNote;
-            command.notePort = note->portIndex;
-            command.noteChannel = note->channel;
+                clipId, copyId, start + (note.startTick - first), note.lengthTicks, note.key,
+                note.normalizedVelocity);
+            command.notePitch = note.pitchNote;
+            command.notePort = note.portIndex;
+            command.noteChannel = note.channel;
             if (! nextUndo.apply (nextProject, command).applied())
-                return { id, { false, "Could not duplicate the selected notes" }, false };
+                return { id, { false, "Could not insert the selected notes" }, false };
             copies.push_back (copyId);
-            if (note->id == selectedMidiNoteId_)
+            if (note.id == sourcePrimary)
                 primary = copyId;
         }
         if (! nextUndo.endTransactionGroup() || ! adoptEditedProject (std::move (nextProject), std::move (nextUndo)))
@@ -14052,6 +14146,7 @@ private:
         }
         replacePlayback (std::move (transport));
 
+        noteClipboard_ = {};
         context_ = {};
         context_.clipboardHasClip = clipClipboard_.clips.empty() && ! clipClipboard_.midiClips.empty();
         context_.projectLoaded = true;
@@ -15230,6 +15325,7 @@ private:
         [[nodiscard]] bool empty() const noexcept { return clips.empty() && midiClips.empty(); }
     };
     UiClipClipboard clipClipboard_;
+    NoteClipboard noteClipboard_;
     std::filesystem::path sessionStateDirectory_;
     UiPreferences preferences_;   // ADR-0061
     UiPreferencesState preferencesState_ = UiPreferencesState::NotRead;

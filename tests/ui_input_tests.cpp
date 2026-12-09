@@ -18681,6 +18681,107 @@ TEST_CASE ("Ctrl+D repeats the selected piano-roll phrase and selects its copies
     std::filesystem::remove_all (bundlePath);
 }
 
+TEST_CASE ("Piano-roll Cut, Copy and Paste carry a selected phrase to another clip at the playhead",
+           "[ui][input][shell][pianoroll][note-clipboard]")
+{
+    using namespace yesdaw::engine;
+    const auto bundlePath = makeTempBundlePath ("note-clipboard");
+    MainComponentFileChoices choices;
+    choices.chooseNewProjectBundle = [bundlePath] { return bundlePath; };
+    auto shell = makeShell (std::move (choices));
+    clickButton (requireButtonForAction (*shell, UiActionId::ProjectNew));
+    const auto action = [&] (UiActionId id) { yesdaw::ui::mainComponentDispatchAction (*shell, id); };
+    const auto chord = [&] (char key) {
+        return shell->keyPressed (juce::KeyPress (key, juce::ModifierKeys::ctrlModifier, 0));
+    };
+    action (UiActionId::TimelineMidiClipAdd);
+    auto& roll = requirePianoRollComponent (*shell);
+    yesdaw::ui::mainComponentSetDockHeight (*shell, yesdaw::ui::UiTheme::Layout::windowMaxHeight);
+    REQUIRE (shell->keyPressed (juce::KeyPress ('2')));
+    mouseDownAt (roll, { roll.getWidth() / 4, roll.getHeight() / 3 });
+    mouseDownAt (roll, { roll.getWidth() / 4, roll.getHeight() / 2 });
+    mouseDownAt (roll, { roll.getWidth() / 2, roll.getHeight() / 2 });
+    const auto source = readProjectSnapshot (bundlePath).midiClips.at (0);
+    REQUIRE (source.notes.size() == 3);
+    REQUIRE (source.notes[0].startTick == source.notes[1].startTick);
+    REQUIRE (source.notes[0].startTick < source.notes[2].startTick);
+    REQUIRE_FALSE (yesdaw::ui::mainComponentActionState (*shell, UiActionId::PianoRollNotePaste).enabled);
+    REQUIRE (chord ('a'));
+    const auto edits = snapshotMainComponent (*shell).context.midiEditCount;
+    REQUIRE (chord ('c'));
+    REQUIRE (snapshotMainComponent (*shell).context.midiEditCount == edits);
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips.at (0) == source);
+    REQUIRE (chord ('x'));
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips.at (0).notes.empty());
+    REQUIRE (chord ('z'));
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips.at (0) == source);
+
+    bool fixed = false;
+    SECTION ("paste into another musical clip") { action (UiActionId::TimelineMidiClipAdd); }
+    SECTION ("paste into a fixed-time clip") { fixed = true; action (UiActionId::TimelineMidiClipAddFixed); }
+    auto& menuModel = requireMenuBarModel (*shell);
+    const auto edit = menuModel.getMenuForIndex (1, "Edit");
+    bool foundCopy = false, foundPaste = false;
+    juce::PopupMenu::MenuItemIterator items (edit);
+    while (items.next())
+    {
+        const auto& item = items.getItem();
+        REQUIRE (item.itemID != static_cast<int> (UiActionId::TimelineClipCut) + 1);
+        if (item.itemID == static_cast<int> (UiActionId::PianoRollNoteCopy) + 1)
+        {
+            foundCopy = true;
+            REQUIRE_FALSE (item.isEnabled);
+        }
+        if (item.itemID == static_cast<int> (UiActionId::PianoRollNotePaste) + 1)
+        {
+            foundPaste = true;
+            REQUIRE (item.isEnabled);
+            REQUIRE (item.shortcutKeyDescription == "Ctrl+V");
+        }
+    }
+    REQUIRE (foundCopy);
+    REQUIRE (foundPaste);
+
+    action (UiActionId::TransportLocateNextGrid);
+    const auto frame = snapshotMainComponent (*shell).context.playheadFrame;
+    REQUIRE (frame > 0);
+    REQUIRE (chord ('v'));
+    const auto written = readProjectSnapshot (bundlePath);
+    REQUIRE (written.midiClips.size() == 2);
+    REQUIRE (written.midiClips[0] == source);
+    const auto& dest = written.midiClips[1];
+    REQUIRE (dest.notes.size() == source.notes.size());
+    CompiledTempoMap tempo;
+    REQUIRE (CompiledTempoMap::build ({ written.tempoMap.data(), written.tempoMap.size() }, written.sampleRate, tempo));
+    const auto native = [&] (Tick tick) -> Tick {
+        if (! fixed) return tick;
+        double at = 0.0;
+        REQUIRE (tempo.frameForTick (tick, at));
+        return static_cast<Tick> (std::llround (at));
+    };
+    Tick anchor = frame;
+    if (! fixed) REQUIRE (tempo.tickForFrame (static_cast<double> (frame), anchor));
+    anchor -= dest.timelineStart;
+    for (std::size_t i = 0; i < source.notes.size(); ++i)
+    {
+        auto expected = source.notes[i];
+        REQUIRE (dest.notes[i].id != expected.id);
+        expected.id = dest.notes[i].id;
+        const auto start = source.timelineStart + expected.startTick;
+        expected.lengthTicks = native (start + expected.lengthTicks) - native (start);
+        expected.startTick = anchor + native (start) - native (source.timelineStart + source.notes[0].startTick);
+        REQUIRE (dest.notes[i] == expected);
+    }
+    REQUIRE (chord ('x'));  // The whole pasted phrase became the new selection.
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips[1].notes.empty());
+    REQUIRE (chord ('z'));
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips[1] == dest);
+    REQUIRE (chord ('z'));
+    REQUIRE (readProjectSnapshot (bundlePath).midiClips[1].notes.empty());
+    shell.reset();
+    std::filesystem::remove_all (bundlePath);
+}
+
 TEST_CASE ("Q quantizes the selected notes to the snap grid as one undo group",
            "[ui][input][shell][pianoroll][note-quantize]")
 {

@@ -697,7 +697,8 @@ std::span<const yesdaw::ui::UiActionId> MainComponent::menuActionsForIndex (int 
         UiActionId::TimelineClipReverse, UiActionId::TimelineClipNormalize, UiActionId::TimelineClipStripSilence,   // G2.13
         UiActionId::TimelineMidiClipAdd, UiActionId::TimelineMidiClipAddFixed,
     };
-    static constexpr std::array<UiActionId, 14> kMidiMenu {
+    static constexpr std::array<UiActionId, 17> kMidiMenu {
+        UiActionId::PianoRollNoteCut, UiActionId::PianoRollNoteCopy, UiActionId::PianoRollNotePaste,
         UiActionId::PianoRollNoteAdd,  UiActionId::PianoRollNoteDelete, UiActionId::PianoRollNoteSelectAll,
         UiActionId::PianoRollNoteQuantizeSelection, UiActionId::PianoRollNoteTranspose,
         UiActionId::PianoRollMusicalTypingToggle, UiActionId::PianoRollStepInputToggle,   // G3.6
@@ -1307,11 +1308,32 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelMenuIndex, const juc
 {
     ++menuInteractionRevision;
     juce::PopupMenu menu;
-    for (auto action : menuActionsForIndex (topLevelMenuIndex))
+    const auto base = menuActionsForIndex (topLevelMenuIndex);
+    std::vector<UiActionId> actions (base.begin(), base.end());
+    if (appModel.context().activePanel == UiPanel::PianoRoll)
     {
-        if (action == UiActionId::TimelineClipDuplicate && appModel.context().activePanel == UiPanel::PianoRoll
-            && appModel.context().midiNoteSelected)
-            action = UiActionId::PianoRollNoteDuplicate;
+        // The focused editor owns Edit > Cut/Copy/Paste. Whole-clip commands remain in
+        // the Clip menu, and each shortcut has one discoverable menu entry.
+        static constexpr std::pair<UiActionId, UiActionId> clipboardActions[] {
+            { UiActionId::TimelineClipCut,   UiActionId::PianoRollNoteCut },
+            { UiActionId::TimelineClipCopy,  UiActionId::PianoRollNoteCopy },
+            { UiActionId::TimelineClipPaste, UiActionId::PianoRollNotePaste }
+        };
+        for (const auto& [clip, note] : clipboardActions)
+        {
+            switch (topLevelMenuIndex)
+            {
+                case 1: std::replace (actions.begin(), actions.end(), clip, note); break;
+                case 3: actions.push_back (clip); break;
+                case 4: std::erase (actions, note); break;
+                default: break;
+            }
+        }
+        if (topLevelMenuIndex == 1 && appModel.context().midiNoteSelected)
+            std::replace (actions.begin(), actions.end(), UiActionId::TimelineClipDuplicate, UiActionId::PianoRollNoteDuplicate);
+    }
+    for (const auto action : actions)
+    {
         const auto& descriptor =
             yesdaw::ui::uiActionDescriptors()[static_cast<std::size_t> (action)];
         juce::PopupMenu::Item item (descriptor.label);
@@ -1897,6 +1919,16 @@ void MainComponent::handleActionWhileAudioStopped (yesdaw::ui::UiActionId action
             }
             (void) appModel.dispatch (action);
             return;
+
+        case yesdaw::ui::UiActionId::PianoRollNoteCut:
+        case yesdaw::ui::UiActionId::PianoRollNoteCopy:
+        case yesdaw::ui::UiActionId::PianoRollNotePaste:
+        {
+            const auto result = appModel.dispatch (action);
+            if (! result.dispatched)
+                appModel.reportStatus (result.state.disabledReason, true);
+            return;
+        }
 
         case yesdaw::ui::UiActionId::TimelineClipDuplicate:
             if (appModel.context().activePanel != yesdaw::ui::UiPanel::PianoRoll
